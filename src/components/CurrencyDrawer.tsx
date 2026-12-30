@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowLeftRight, RefreshCw, X } from 'lucide-react';
+import { ArrowLeftRight, Plus, RefreshCw, X } from 'lucide-react';
 import type { ExchangeRates, ForeignCurrency } from '../services/currency';
+import type { ExpenseCurrency } from '../types/expense';
 
 interface CurrencyDrawerProps {
   open: boolean;
@@ -8,6 +9,7 @@ interface CurrencyDrawerProps {
   rates: ExchangeRates;
   refreshing: boolean;
   onRefresh: () => void;
+  onLogExpense?: (currency: ExpenseCurrency, amount: number) => void;
   onClose: () => void;
 }
 
@@ -20,6 +22,7 @@ export function CurrencyDrawer({
   rates,
   refreshing,
   onRefresh,
+  onLogExpense,
   onClose,
 }: CurrencyDrawerProps) {
   const [currency, setCurrency] = useState<ForeignCurrency>(defaultCurrency);
@@ -195,6 +198,19 @@ export function CurrencyDrawer({
                 {refreshing ? '更新中' : '更新匯率'}
               </button>
             </div>
+            {onLogExpense && parsedAmount > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  const targetCurrency: ExpenseCurrency = reverse ? 'TWD' : currency;
+                  onLogExpense(targetCurrency, parsedAmount);
+                }}
+                className="mt-3 inline-flex w-full min-h-[38px] items-center justify-center gap-1.5 rounded-lg bg-ink px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-brass"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                將這筆金額加入旅費記帳
+              </button>
+            )}
           </div>
 
           <p className="text-[11.5px] leading-relaxed text-ink-muted">

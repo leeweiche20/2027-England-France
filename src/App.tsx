@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CalendarClock,
+  Cloud,
   Compass,
   LayoutGrid,
   Map as MapIcon,
@@ -8,6 +9,7 @@ import {
   Search,
   Utensils,
 } from 'lucide-react';
+import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   defaultReservationMemos,
   type ChecklistItem,
@@ -23,6 +25,9 @@ import { GuideTab } from './components/GuideTab';
 import { SearchModal } from './components/SearchModal';
 import { OfflineBanner } from './components/OfflineBanner';
 import { CurrencyDrawer } from './components/CurrencyDrawer';
+import { ExpenseDrawer, type ExpensePrefill } from './components/ExpenseDrawer';
+import { AccountSyncDrawer, type SyncStatus } from './components/AccountSyncDrawer';
+import { useOnlineStatus } from './hooks/useOnlineStatus';
 import {
   loadWeatherBundle,
   readCachedWeather,
@@ -35,6 +40,29 @@ import {
   type ExchangeRates,
   type ForeignCurrency,
 } from './services/currency';
+import {
+  auth,
+  isQuotaExceededError,
+  signInWithGoogle,
+  signOutUser,
+} from './services/firebase';
+import {
+  createCustomCheck,
+  createExpense,
+  deleteCustomCheck,
+  deleteExpense,
+  mergeLocalBundleToCloud,
+  saveMemo,
+  saveTripBudget,
+  saveTripState,
+  subscribeCustomChecks,
+  subscribeExpenses,
+  subscribeMemos,
+  subscribeTripSettings,
+  subscribeTripState,
+  updateExpense,
+} from './services/tripCloudSync';
+import type { ExpenseCurrency, TripExpenseItem } from './types/expense';
 
 type TabKey = 'overview' | 'daily' | 'prep' | 'pocket' | 'guide';
 
@@ -114,6 +142,8 @@ const LS_KEYS = {
   visited: 'uk_fr_2027_visited_stops_v2',
   favorites: 'uk_fr_2027_favorites_v2',
   memos: 'uk_fr_2027_memos_v2',
+  expenses: 'uk_fr_2027_expenses_v1',
+  budget: 'uk_fr_2027_budget_v1',
 };
 
 function readStorage<T>(key: string, fallback: T): T {
@@ -162,6 +192,17 @@ export default function App() {
   const [currencyOpen, setCurrencyOpen] = useState<boolean>(false);
   const [currencyDefault, setCurrencyDefault] = useState<ForeignCurrency>('GBP');
 
+  const isOnline = useOnlineStatus();
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState<boolean>(false);
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>('local');
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [signingIn, setSigningIn] = useState<boolean>(false);
+  const [merging, setMerging] = useState<boolean>(false);
+  const [accountOpen, setAccountOpen] = useState<boolean>(false);
+  const [expenseOpen, setExpenseOpen] = useState<boolean>(false);
+  const [expensePrefill, setExpensePrefill] = useState<ExpensePrefill | null>(null);
+
   const [checkedMap, setCheckedMap] = useState<Record<string, boolean>>(() =>
     readStorage(LS_KEYS.checks, readStorage('uk_fr_2027_clean_v16_compact_checklist', {}))
   );
@@ -177,12 +218,41 @@ export default function App() {
   const [memos, setMemos] = useState<ReservationMemo[]>(() =>
     readStorage(LS_KEYS.memos, defaultReservationMemos)
   );
+  const [expenses, setExpenses] = useState<TripExpenseItem[]>(() =>
+    readStorage(LS_KEYS.expenses, [])
+  );
+  const [budgetTwd, setBudgetTwd] = useState<number>(() =>
+    readStorage(LS_KEYS.budget, 0)
+  );
+
+  // Refs for debounced cloud writes and latest local values
+  const memoTimersRef = useRef<Map<string, number>>(new Map());
+  const stateSaveTimerRef = useRef<number | null>(null);
+  const checkedRef = useRef(checkedMap);
+  const visitedRef = useRef(visitedStops);
+  const favsRef = useRef(favoritePocketIds);
+  const customItemsRef = useRef(customItems);
+  const memosRef = useRef(memos);
+  const expensesRef = useRef(expenses);
+  const budgetRef = useRef(budgetTwd);
+  const userRef = useRef<User | null>(user);
+
+  checkedRef.current = checkedMap;
+  visitedRef.current = visitedStops;
+  favsRef.current = favoritePocketIds;
+  customItemsRef.current = customItems;
+  memosRef.current = memos;
+  expensesRef.current = expenses;
+  budgetRef.current = budgetTwd;
+  userRef.current = user;
 
   useEffect(() => writeStorage(LS_KEYS.checks, checkedMap), [checkedMap]);
   useEffect(() => writeStorage(LS_KEYS.customChecks, customItems), [customItems]);
   useEffect(() => writeStorage(LS_KEYS.visited, visitedStops), [visitedStops]);
   useEffect(() => writeStorage(LS_KEYS.favorites, favoritePocketIds), [favoritePocketIds]);
   useEffect(() => writeStorage(LS_KEYS.memos, memos), [memos]);
+  useEffect(() => writeStorage(LS_KEYS.expenses, expenses), [expenses]);
+  useEffect(() => writeStorage(LS_KEYS.budget, budgetTwd), [budgetTwd]);
 
   // Periodically refresh local clock & re-check date on window focus
   useEffect(() => {
@@ -215,6 +285,220 @@ export default function App() {
     setToast(msg);
   }, []);
 
+  const handleCloudError = useCallback(
+    (err: unknown) => {
+      if (isQuotaExceededError(err)) {
+        setSyncStatus('quota');
+        setSyncError('今日免費雲端讀寫額度已達上限');
+        notify('今日雲端讀寫額度已達上限，資料仍保存在本機');
+      } else {
+        setSyncStatus('error');
+        setSyncError('雲端同步遇到錯誤，暫時改用本機快取');
+      }
+    },
+    [notify]
+  );
+
+  // Firebase Auth Readiness Gate
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (nextUser) => {
+      setUser(nextUser);
+      setAuthReady(true);
+      if (!nextUser) {
+        setSyncStatus('local');
+        setSyncError(null);
+      }
+    });
+    return unsub;
+  }, []);
+
+  // Track offline/online indicator when signed in
+  useEffect(() => {
+    if (!user) return;
+    if (!isOnline) {
+      setSyncStatus('offline');
+    } else if (syncStatus === 'offline') {
+      setSyncStatus('synced');
+    }
+  }, [isOnline, user, syncStatus]);
+
+  // Real-time Firestore subscriptions (strictly gated on verified authenticated user)
+  const cloudUid = user?.emailVerified ? user.uid : null;
+  useEffect(() => {
+    if (!authReady || !cloudUid) return;
+
+    setSyncStatus(navigator.onLine ? 'connecting' : 'offline');
+    setSyncError(null);
+
+    // One-time gentle seed if cloud is completely empty on first login
+    void mergeLocalBundleToCloud(
+      cloudUid,
+      {
+        checkedMap: checkedRef.current,
+        visitedStops: visitedRef.current,
+        favoritePocketIds: favsRef.current,
+        customItems: customItemsRef.current,
+        memos: memosRef.current,
+        expenses: expensesRef.current,
+        budgetTwd: budgetRef.current,
+      },
+      true
+    ).catch(handleCloudError);
+
+    const markSynced = () => {
+      setSyncStatus((prev) =>
+        prev === 'quota' || prev === 'error' ? prev : navigator.onLine ? 'synced' : 'offline'
+      );
+    };
+
+    const unsubState = subscribeTripState(
+      cloudUid,
+      (cloudState) => {
+        markSynced();
+        if (!cloudState) return;
+        const nextChecked: Record<string, boolean> = {};
+        for (const id of cloudState.checkedIds) nextChecked[id] = true;
+        setCheckedMap(nextChecked);
+
+        const nextVisited: Record<string, boolean> = {};
+        for (const key of cloudState.visitedStopKeys) nextVisited[key] = true;
+        setVisitedStops(nextVisited);
+
+        const nextFavs: Record<string, boolean> = {};
+        for (const id of cloudState.favoritePocketIds) nextFavs[id] = true;
+        setFavoritePocketIds(nextFavs);
+      },
+      handleCloudError
+    );
+
+    const unsubChecks = subscribeCustomChecks(
+      cloudUid,
+      (items) => {
+        markSynced();
+        setCustomItems(items);
+      },
+      handleCloudError
+    );
+
+    const unsubMemos = subscribeMemos(
+      cloudUid,
+      (overlays) => {
+        markSynced();
+        const byId = new Map(overlays.map((o) => [o.id, o]));
+        setMemos(
+          defaultReservationMemos.map((base) => {
+            const ov = byId.get(base.id);
+            if (!ov) return base;
+            return { ...base, provider: ov.provider, code: ov.code, notes: ov.notes };
+          })
+        );
+      },
+      handleCloudError
+    );
+
+    const unsubExpenses = subscribeExpenses(
+      cloudUid,
+      (items) => {
+        markSynced();
+        setExpenses(items);
+      },
+      handleCloudError
+    );
+
+    const unsubSettings = subscribeTripSettings(
+      cloudUid,
+      (settings) => {
+        markSynced();
+        if (settings) setBudgetTwd(settings.budgetTwd);
+      },
+      handleCloudError
+    );
+
+    return () => {
+      unsubState();
+      unsubChecks();
+      unsubMemos();
+      unsubExpenses();
+      unsubSettings();
+      if (stateSaveTimerRef.current !== null) {
+        window.clearTimeout(stateSaveTimerRef.current);
+        stateSaveTimerRef.current = null;
+      }
+      memoTimersRef.current.forEach((t) => window.clearTimeout(t));
+      memoTimersRef.current.clear();
+    };
+  }, [authReady, cloudUid, handleCloudError]);
+
+  const scheduleCloudStateSave = useCallback(
+    (
+      nextChecked: Record<string, boolean>,
+      nextVisited: Record<string, boolean>,
+      nextFavs: Record<string, boolean>
+    ) => {
+      const uid = userRef.current?.emailVerified ? userRef.current.uid : null;
+      if (!uid) return;
+      if (stateSaveTimerRef.current !== null) {
+        window.clearTimeout(stateSaveTimerRef.current);
+      }
+      stateSaveTimerRef.current = window.setTimeout(() => {
+        stateSaveTimerRef.current = null;
+        void saveTripState(
+          uid,
+          Object.keys(nextChecked).filter((k) => nextChecked[k]),
+          Object.keys(nextVisited).filter((k) => nextVisited[k]),
+          Object.keys(nextFavs).filter((k) => nextFavs[k])
+        ).catch(handleCloudError);
+      }, 450);
+    },
+    [handleCloudError]
+  );
+
+  const handleSignIn = useCallback(async () => {
+    setSigningIn(true);
+    try {
+      await signInWithGoogle();
+      notify('已登入 Google 帳戶，開始同步雲端資料');
+    } catch (err) {
+      const code = (err as { code?: string })?.code ?? '';
+      if (code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request') {
+        notify('登入失敗，請稍後再試或檢查網域設定');
+      }
+    } finally {
+      setSigningIn(false);
+    }
+  }, [notify]);
+
+  const handleSignOut = useCallback(async () => {
+    await signOutUser();
+    notify('已登出，資料仍保留於此瀏覽器');
+  }, [notify]);
+
+  const handleMergeLocalToCloud = useCallback(async () => {
+    const uid = userRef.current?.emailVerified ? userRef.current.uid : null;
+    if (!uid) return;
+    setMerging(true);
+    try {
+      const res = await mergeLocalBundleToCloud(
+        uid,
+        {
+          checkedMap: checkedRef.current,
+          visitedStops: visitedRef.current,
+          favoritePocketIds: favsRef.current,
+          customItems: customItemsRef.current,
+          memos: memosRef.current,
+          expenses: expensesRef.current,
+          budgetTwd: budgetRef.current,
+        },
+        false
+      );
+      notify(res.uploaded ? `已將本機資料合併至雲端（${res.mergedCount} 項）` : '雲端已是最新狀態');
+    } catch (err) {
+      handleCloudError(err);
+    } finally {
+      setMerging(false);
+    }
+  }, [handleCloudError, notify]);
+
   const handleRefreshRates = useCallback(async () => {
     setFxRefreshing(true);
     try {
@@ -230,6 +514,72 @@ export default function App() {
     if (preferred) setCurrencyDefault(preferred);
     setCurrencyOpen(true);
   }, []);
+
+  const handleOpenExpenses = useCallback((day?: number) => {
+    if (typeof day === 'number') setExpensePrefill(null);
+    setExpenseOpen(true);
+  }, []);
+
+  const handleLogExpenseFromCurrency = useCallback(
+    (currency: ExpenseCurrency, amount: number) => {
+      setCurrencyOpen(false);
+      setExpensePrefill({ currency, amount, day: currentDay });
+      setExpenseOpen(true);
+    },
+    [currentDay]
+  );
+
+  const handleSaveExpense = useCallback(
+    async (item: TripExpenseItem, isEdit: boolean) => {
+      setExpenses((prev) => {
+        const next = isEdit ? prev.map((e) => (e.id === item.id ? item : e)) : [item, ...prev];
+        return [...next].sort((a, b) => b.day - a.day || b.createdAtMs - a.createdAtMs);
+      });
+      const uid = userRef.current?.emailVerified ? userRef.current.uid : null;
+      if (uid) {
+        try {
+          if (isEdit) await updateExpense(uid, item);
+          else await createExpense(uid, item);
+        } catch (err) {
+          handleCloudError(err);
+        }
+      }
+      notify(isEdit ? '已更新消費紀錄' : `已記帳：${item.title}`);
+    },
+    [handleCloudError, notify]
+  );
+
+  const handleDeleteExpense = useCallback(
+    async (id: string) => {
+      setExpenses((prev) => prev.filter((e) => e.id !== id));
+      const uid = userRef.current?.emailVerified ? userRef.current.uid : null;
+      if (uid) {
+        try {
+          await deleteExpense(uid, id);
+        } catch (err) {
+          handleCloudError(err);
+        }
+      }
+      notify('已刪除消費紀錄');
+    },
+    [handleCloudError, notify]
+  );
+
+  const handleSaveBudget = useCallback(
+    async (nextBudget: number) => {
+      setBudgetTwd(nextBudget);
+      const uid = userRef.current?.emailVerified ? userRef.current.uid : null;
+      if (uid) {
+        try {
+          await saveTripBudget(uid, nextBudget);
+        } catch (err) {
+          handleCloudError(err);
+        }
+      }
+      notify(nextBudget > 0 ? `已設定預算 NT$ ${nextBudget.toLocaleString('en-US')}` : '已清除預算目標');
+    },
+    [handleCloudError, notify]
+  );
 
   // Replace initial URL hash when auto-opening today's itinerary (no explicit hash)
   useEffect(() => {
@@ -329,51 +679,107 @@ export default function App() {
     [currentDay, pushHash]
   );
 
-  const handleToggleVisited = useCallback((stopKey: string) => {
-    setVisitedStops((prev) => ({ ...prev, [stopKey]: !prev[stopKey] }));
-  }, []);
+  const handleToggleVisited = useCallback(
+    (stopKey: string) => {
+      setVisitedStops((prev) => {
+        const next = { ...prev, [stopKey]: !prev[stopKey] };
+        scheduleCloudStateSave(checkedRef.current, next, favsRef.current);
+        return next;
+      });
+    },
+    [scheduleCloudStateSave]
+  );
 
-  const handleToggleCheck = useCallback((id: string) => {
-    setCheckedMap((prev) => ({ ...prev, [id]: !prev[id] }));
-  }, []);
+  const handleToggleCheck = useCallback(
+    (id: string) => {
+      setCheckedMap((prev) => {
+        const next = { ...prev, [id]: !prev[id] };
+        scheduleCloudStateSave(next, visitedRef.current, favsRef.current);
+        return next;
+      });
+    },
+    [scheduleCloudStateSave]
+  );
 
   const handleResetChecks = useCallback(() => {
     setCheckedMap({});
+    scheduleCloudStateSave({}, visitedRef.current, favsRef.current);
     notify('已重設所有待辦勾選');
-  }, [notify]);
+  }, [notify, scheduleCloudStateSave]);
 
-  const handleAddCustomItem = useCallback((text: string) => {
-    const newItem: ChecklistItem = {
-      id: `custom-${Date.now()}`,
-      text,
-      custom: true,
-    };
-    setCustomItems((prev) => [...prev, newItem]);
-  }, []);
+  const handleAddCustomItem = useCallback(
+    (text: string) => {
+      const id = `custom-${Date.now()}`;
+      const newItem: ChecklistItem = { id, text, custom: true };
+      setCustomItems((prev) => [...prev, newItem]);
+      const uid = userRef.current?.emailVerified ? userRef.current.uid : null;
+      if (uid) {
+        void createCustomCheck(uid, id, text).catch(handleCloudError);
+      }
+    },
+    [handleCloudError]
+  );
 
-  const handleRemoveCustomItem = useCallback((id: string) => {
-    setCustomItems((prev) => prev.filter((it) => it.id !== id));
-    setCheckedMap((prev) => {
-      const next = { ...prev };
-      delete next[id];
-      return next;
-    });
-  }, []);
+  const handleRemoveCustomItem = useCallback(
+    (id: string) => {
+      setCustomItems((prev) => prev.filter((it) => it.id !== id));
+      setCheckedMap((prev) => {
+        const next = { ...prev };
+        delete next[id];
+        scheduleCloudStateSave(next, visitedRef.current, favsRef.current);
+        return next;
+      });
+      const uid = userRef.current?.emailVerified ? userRef.current.uid : null;
+      if (uid) {
+        void deleteCustomCheck(uid, id).catch(handleCloudError);
+      }
+    },
+    [handleCloudError, scheduleCloudStateSave]
+  );
 
   const handleToggleFavorite = useCallback(
     (id: string) => {
       setFavoritePocketIds((prev) => {
         const nextVal = !prev[id];
+        const next = { ...prev, [id]: nextVal };
         notify(nextVal ? '已加入口袋收藏' : '已取消收藏');
-        return { ...prev, [id]: nextVal };
+        scheduleCloudStateSave(checkedRef.current, visitedRef.current, next);
+        return next;
       });
     },
-    [notify]
+    [notify, scheduleCloudStateSave]
   );
 
-  const handleUpdateMemo = useCallback((id: string, patch: Partial<ReservationMemo>) => {
-    setMemos((prev) => prev.map((m) => (m.id === id ? { ...m, ...patch } : m)));
-  }, []);
+  const handleUpdateMemo = useCallback(
+    (id: string, patch: Partial<ReservationMemo>) => {
+      setMemos((prev) => {
+        const next = prev.map((m) => (m.id === id ? { ...m, ...patch } : m));
+        const target = next.find((m) => m.id === id);
+        const uid = userRef.current?.emailVerified ? userRef.current.uid : null;
+        if (uid && target) {
+          const prevTimer = memoTimersRef.current.get(id);
+          if (prevTimer !== undefined) window.clearTimeout(prevTimer);
+          const timer = window.setTimeout(() => {
+            memoTimersRef.current.delete(id);
+            void saveMemo(uid, target).catch(handleCloudError);
+          }, 1000);
+          memoTimersRef.current.set(id, timer);
+        }
+        return next;
+      });
+    },
+    [handleCloudError]
+  );
+
+  const totalExpenseTwd = useMemo(
+    () => expenses.reduce((sum, e) => sum + e.amountTwd, 0),
+    [expenses]
+  );
+
+  const currentDayExpenseTwd = useMemo(
+    () => expenses.filter((e) => e.day === currentDay).reduce((sum, e) => sum + e.amountTwd, 0),
+    [expenses, currentDay]
+  );
 
   return (
     <div className="min-h-dvh bg-paper text-ink pt-[calc(3.5rem+env(safe-area-inset-top))] pb-20 md:pb-8">
@@ -414,16 +820,54 @@ export default function App() {
             })}
           </nav>
 
-          {/* Zone 3: Search Action */}
-          <button
-            type="button"
-            onClick={() => setSearchOpen(true)}
-            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-rule bg-surface px-3 py-1.5 text-xs font-medium text-ink-secondary transition-colors hover:border-brass hover:text-ink whitespace-nowrap shrink-0 sm:gap-2 sm:px-3.5"
-          >
-            <Search className="h-3.5 w-3.5 shrink-0" />
-            <span>搜尋</span>
-            <kbd className="hidden sm:inline font-data text-[10px] text-ink-muted">⌘K</kbd>
-          </button>
+          {/* Zone 3: Cloud Sync Account + Search Action */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setAccountOpen(true)}
+              aria-label={user ? '雲端同步與帳戶' : '登入雲端同步'}
+              className="relative inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg border border-rule bg-surface px-2 py-1.5 text-xs font-medium text-ink-secondary transition-colors hover:border-brass hover:text-ink shrink-0"
+            >
+              {user ? (
+                <>
+                  {user.photoURL ? (
+                    <img
+                      src={user.photoURL}
+                      alt=""
+                      referrerPolicy="no-referrer"
+                      className="h-5 w-5 rounded-full object-cover"
+                    />
+                  ) : (
+                    <span className="flex h-5 w-5 items-center justify-center rounded-full bg-brass-soft text-[11px] font-semibold text-brass">
+                      {(user.displayName || user.email || 'U').slice(0, 1).toUpperCase()}
+                    </span>
+                  )}
+                  <span
+                    aria-hidden="true"
+                    className={`absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full border border-surface ${
+                      syncStatus === 'synced'
+                        ? 'bg-forest'
+                        : syncStatus === 'error' || syncStatus === 'quota'
+                        ? 'bg-paris'
+                        : 'bg-brass'
+                    }`}
+                  />
+                </>
+              ) : (
+                <Cloud className="h-4 w-4" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSearchOpen(true)}
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-rule bg-surface px-3 py-1.5 text-xs font-medium text-ink-secondary transition-colors hover:border-brass hover:text-ink whitespace-nowrap shrink-0 sm:gap-2 sm:px-3.5"
+            >
+              <Search className="h-3.5 w-3.5 shrink-0" />
+              <span>搜尋</span>
+              <kbd className="hidden sm:inline font-data text-[10px] text-ink-muted">⌘K</kbd>
+            </button>
+          </div>
         </div>
       </header>
 
@@ -433,8 +877,12 @@ export default function App() {
           <OverviewTab
             todayTripDay={todayTripDay}
             weather={weatherData}
+            totalExpenseTwd={totalExpenseTwd}
+            expenseCount={expenses.length}
+            budgetTwd={budgetTwd}
             onOpenDay={(d) => handleOpenDay(d)}
             onOpenPrep={() => switchTab('prep')}
+            onOpenExpenses={() => handleOpenExpenses()}
             visitedStops={visitedStops}
           />
         )}
@@ -445,6 +893,7 @@ export default function App() {
             todayTripDay={todayTripDay}
             now={now}
             weather={weatherData}
+            dayExpenseTwd={currentDayExpenseTwd}
             onSelectDay={handleSelectDay}
             focusEventIndex={focusEventIndex}
             onClearFocusEvent={() => setFocusEventIndex(null)}
@@ -452,6 +901,7 @@ export default function App() {
             onToggleVisited={handleToggleVisited}
             favoritePocketIds={favoritePocketIds}
             onOpenPocket={(cat) => handleOpenPocket(cat)}
+            onOpenExpenses={(d) => handleOpenExpenses(d)}
             onNotify={notify}
           />
         )}
@@ -499,7 +949,10 @@ export default function App() {
       {/* Quiet Editorial Footer */}
       <footer className="mx-auto mt-8 max-w-[1220px] border-t border-rule px-4 py-6 md:px-6 no-print">
         <div className="flex flex-col items-start justify-between gap-3 text-xs text-ink-muted sm:flex-row sm:items-center">
-          <span>2027 英國・法國 15 天 14 夜行程手冊 · 2027.09.25 — 10.09 · 個人備忘僅存於此瀏覽器</span>
+          <span>
+            2027 英國・法國 15 天 14 夜行程手冊 · 2027.09.25 — 10.09 ·{' '}
+            {user ? '已啟用雲端即時同步' : '個人備忘僅存於此瀏覽器'}
+          </span>
           <button
             type="button"
             onClick={() => window.print()}
@@ -551,7 +1004,42 @@ export default function App() {
         rates={fxRates}
         refreshing={fxRefreshing}
         onRefresh={() => void handleRefreshRates()}
+        onLogExpense={handleLogExpenseFromCurrency}
         onClose={() => setCurrencyOpen(false)}
+      />
+
+      {/* Travel Expense Tracker Slide-Over / Bottom Sheet */}
+      <ExpenseDrawer
+        open={expenseOpen}
+        currentDay={currentDay}
+        prefill={expensePrefill}
+        expenses={expenses}
+        budgetTwd={budgetTwd}
+        rates={fxRates}
+        isCloudSignedIn={!!user}
+        onClearPrefill={() => setExpensePrefill(null)}
+        onSaveExpense={handleSaveExpense}
+        onDeleteExpense={handleDeleteExpense}
+        onSaveBudget={handleSaveBudget}
+        onOpenAccount={() => setAccountOpen(true)}
+        onClose={() => setExpenseOpen(false)}
+      />
+
+      {/* Firebase Account & Cross-Device Cloud Sync Drawer */}
+      <AccountSyncDrawer
+        open={accountOpen}
+        user={user}
+        authReady={authReady}
+        syncStatus={syncStatus}
+        signingIn={signingIn}
+        merging={merging}
+        expenseCount={expenses.length}
+        lastError={syncError}
+        onSignIn={() => void handleSignIn()}
+        onSignOut={() => void handleSignOut()}
+        onMergeLocal={() => void handleMergeLocalToCloud()}
+        onOpenExpenses={() => handleOpenExpenses()}
+        onClose={() => setAccountOpen(false)}
       />
 
       {/* Offline Indicator Banner */}

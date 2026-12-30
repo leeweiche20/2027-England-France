@@ -1,0 +1,213 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: Default-deny all paths unless explicitly allowed below
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------- Global Primitive Helpers ----------
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    function isBoundedString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isBoundedStringList(arr, maxLen) {
+      return arr is list
+        && arr.size() <= maxLen
+        && (arr.size() == 0 || (arr[0] is string && arr[0].size() <= 128));
+    }
+
+    // ---------- Validation Blueprints ----------
+    function isValidTripSyncState(data, userId) {
+      return data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && isBoundedStringList(data.checkedIds, 150)
+        && isBoundedStringList(data.visitedStopKeys, 250)
+        && isBoundedStringList(data.favoritePocketIds, 200)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCustomChecklistItem(data, userId) {
+      return data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && isBoundedString(data.text, 1, 160)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidReservationMemoDoc(data, userId) {
+      return data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && isBoundedString(data.provider, 0, 120)
+        && isBoundedString(data.code, 0, 120)
+        && isBoundedString(data.notes, 0, 1000)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTripExpense(data, userId) {
+      return data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && data.day is int
+        && data.day >= 1
+        && data.day <= 15
+        && isBoundedString(data.title, 1, 120)
+        && data.category in ['food', 'transit', 'ticket', 'shopping', 'lodging', 'other']
+        && data.currency in ['GBP', 'EUR', 'TWD']
+        && (data.amount is int || data.amount is float)
+        && data.amount > 0
+        && data.amount <= 10000000
+        && (data.rateToTwd is int || data.rateToTwd is float)
+        && data.rateToTwd > 0
+        && data.rateToTwd <= 500
+        && (data.amountTwd is int || data.amountTwd is float)
+        && data.amountTwd >= 0
+        && data.amountTwd <= 500000000
+        && data.paymentMethod in ['card', 'cash', 'applepay']
+        && isBoundedString(data.note, 0, 300)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTripSettings(data, userId) {
+      return data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && (data.budgetTwd is int || data.budgetTwd is float)
+        && data.budgetTwd >= 0
+        && data.budgetTwd <= 10000000
+        && data.updatedAt is timestamp;
+    }
+
+    // ---------- Owner-Scoped User Collections ----------
+    match /users/{userId} {
+      // No profile doc read/write needed; all user data lives in explicit subcollections.
+
+      match /tripState/{stateId} {
+        allow get: if isOwner(userId) && stateId == 'main' && (resource == null || existing().ownerId == request.auth.uid);
+        allow list: if false;
+        allow create: if isOwner(userId)
+          && stateId == 'main'
+          && incoming().keys().hasAll(['ownerId', 'checkedIds', 'visitedStopKeys', 'favoritePocketIds', 'updatedAt'])
+          && incoming().keys().hasOnly(['ownerId', 'checkedIds', 'visitedStopKeys', 'favoritePocketIds', 'updatedAt'])
+          && isValidTripSyncState(incoming(), userId)
+          && incoming().updatedAt == request.time;
+        allow update: if isOwner(userId)
+          && stateId == 'main'
+          && isValidTripSyncState(incoming(), userId)
+          && existing().ownerId == request.auth.uid
+          && incoming().ownerId == existing().ownerId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['checkedIds', 'visitedStopKeys', 'favoritePocketIds', 'updatedAt']);
+        allow delete: if isOwner(userId) && stateId == 'main' && existing().ownerId == request.auth.uid;
+      }
+
+      match /customChecks/{itemId} {
+        allow get: if isOwner(userId) && isValidId(itemId) && existing().ownerId == request.auth.uid;
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(itemId)
+          && incoming().keys().hasAll(['ownerId', 'text', 'createdAt'])
+          && incoming().keys().hasOnly(['ownerId', 'text', 'createdAt'])
+          && isValidCustomChecklistItem(incoming(), userId)
+          && incoming().createdAt == request.time;
+        allow update: if isOwner(userId)
+          && isValidId(itemId)
+          && isValidCustomChecklistItem(incoming(), userId)
+          && existing().ownerId == request.auth.uid
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['text']);
+        allow delete: if isOwner(userId) && isValidId(itemId) && existing().ownerId == request.auth.uid;
+      }
+
+      match /memos/{memoId} {
+        allow get: if isOwner(userId) && isValidId(memoId) && existing().ownerId == request.auth.uid;
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(memoId)
+          && incoming().keys().hasAll(['ownerId', 'provider', 'code', 'notes', 'updatedAt'])
+          && incoming().keys().hasOnly(['ownerId', 'provider', 'code', 'notes', 'updatedAt'])
+          && isValidReservationMemoDoc(incoming(), userId)
+          && incoming().updatedAt == request.time;
+        allow update: if isOwner(userId)
+          && isValidId(memoId)
+          && isValidReservationMemoDoc(incoming(), userId)
+          && existing().ownerId == request.auth.uid
+          && incoming().ownerId == existing().ownerId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['provider', 'code', 'notes', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(memoId) && existing().ownerId == request.auth.uid;
+      }
+
+      match /expenses/{expenseId} {
+        allow get: if isOwner(userId) && isValidId(expenseId) && existing().ownerId == request.auth.uid;
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(expenseId)
+          && incoming().keys().hasAll(['ownerId', 'day', 'title', 'category', 'currency', 'amount', 'rateToTwd', 'amountTwd', 'paymentMethod', 'note', 'createdAt', 'updatedAt'])
+          && incoming().keys().hasOnly(['ownerId', 'day', 'title', 'category', 'currency', 'amount', 'rateToTwd', 'amountTwd', 'paymentMethod', 'note', 'createdAt', 'updatedAt'])
+          && isValidTripExpense(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isOwner(userId)
+          && isValidId(expenseId)
+          && isValidTripExpense(incoming(), userId)
+          && existing().ownerId == request.auth.uid
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['day', 'title', 'category', 'currency', 'amount', 'rateToTwd', 'amountTwd', 'paymentMethod', 'note', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(expenseId) && existing().ownerId == request.auth.uid;
+      }
+
+      match /tripMeta/{metaId} {
+        allow get: if isOwner(userId) && metaId == 'settings' && (resource == null || existing().ownerId == request.auth.uid);
+        allow list: if false;
+        allow create: if isOwner(userId)
+          && metaId == 'settings'
+          && incoming().keys().hasAll(['ownerId', 'budgetTwd', 'updatedAt'])
+          && incoming().keys().hasOnly(['ownerId', 'budgetTwd', 'updatedAt'])
+          && isValidTripSettings(incoming(), userId)
+          && incoming().updatedAt == request.time;
+        allow update: if isOwner(userId)
+          && metaId == 'settings'
+          && isValidTripSettings(incoming(), userId)
+          && existing().ownerId == request.auth.uid
+          && incoming().ownerId == existing().ownerId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['budgetTwd', 'updatedAt']);
+        allow delete: if isOwner(userId) && metaId == 'settings' && existing().ownerId == request.auth.uid;
+      }
+    }
+  }
+}

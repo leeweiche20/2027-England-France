@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ArrowUpRight, CalendarClock } from 'lucide-react';
+import { ArrowUpRight, CalendarClock, Wallet } from 'lucide-react';
 import { itineraryData, TRIP_START_ISO } from '../data/itineraryData';
 import { describeWeatherCode, type WeatherBundle } from '../services/weather';
 import heroImage from '../assets/images/hero_london_paris_1798615204180.jpg';
@@ -7,8 +7,12 @@ import heroImage from '../assets/images/hero_london_paris_1798615204180.jpg';
 interface OverviewTabProps {
   todayTripDay: number | null;
   weather: WeatherBundle | null;
+  totalExpenseTwd: number;
+  expenseCount: number;
+  budgetTwd: number;
   onOpenDay: (day: number) => void;
   onOpenPrep: () => void;
+  onOpenExpenses: () => void;
   visitedStops: Record<string, boolean>;
 }
 
@@ -35,8 +39,12 @@ function getDaysUntil(isoDate: string): number {
 export function OverviewTab({
   todayTripDay,
   weather,
+  totalExpenseTwd,
+  expenseCount,
+  budgetTwd,
   onOpenDay,
   onOpenPrep,
+  onOpenExpenses,
   visitedStops,
 }: OverviewTabProps) {
   const [filter, setFilter] = useState<OverviewFilter>('all');
@@ -239,6 +247,31 @@ export function OverviewTab({
             </div>
           </div>
         </div>
+      </section>
+
+      {/* Quiet Trip Expense Strip */}
+      <section className="flex flex-col gap-3 rounded-xl border border-rule bg-surface px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between print-card">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-ink">
+            <Wallet className="h-4 w-4 text-brass" />
+            旅費記帳
+          </span>
+          <span className="font-data text-sm font-semibold text-ink tabular-nums">
+            NT$ {totalExpenseTwd.toLocaleString('en-US')}
+          </span>
+          <span className="text-xs text-ink-muted tabular-nums">
+            {expenseCount > 0 ? `${expenseCount} 筆紀錄` : '尚未新增消費'}
+            {budgetTwd > 0 ? ` · 預算 NT$ ${budgetTwd.toLocaleString('en-US')}` : ''}
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={onOpenExpenses}
+          className="inline-flex min-h-[36px] items-center justify-center gap-1.5 self-start rounded-lg border border-rule bg-paper px-3.5 py-1.5 text-xs font-semibold text-ink-secondary transition-colors hover:border-brass hover:text-brass sm:self-auto whitespace-nowrap"
+        >
+          打開記帳本
+          <ArrowUpRight className="h-3.5 w-3.5" />
+        </button>
       </section>
 
       {/* Filter Bar & Clean 15-Day Grid */}

@@ -17,6 +17,7 @@ import {
   TrainFront,
   Utensils,
   UtensilsCrossed,
+  Wallet,
 } from 'lucide-react';
 import { itineraryData, pocketData, type PocketCategory } from '../data/itineraryData';
 import { findSpotGuide, type SpotGuide } from '../data/spotGuides';
@@ -36,6 +37,7 @@ interface DailyTabProps {
   todayTripDay: number | null;
   now: Date;
   weather: WeatherBundle | null;
+  dayExpenseTwd: number;
   onSelectDay: (day: number) => void;
   focusEventIndex?: number | null;
   onClearFocusEvent: () => void;
@@ -43,6 +45,7 @@ interface DailyTabProps {
   onToggleVisited: (stopKey: string) => void;
   favoritePocketIds: Record<string, boolean>;
   onOpenPocket: (cat: PocketCategory) => void;
+  onOpenExpenses: (day: number) => void;
   onNotify: (msg: string) => void;
 }
 
@@ -66,6 +69,7 @@ export function DailyTab({
   todayTripDay,
   now,
   weather,
+  dayExpenseTwd,
   onSelectDay,
   focusEventIndex,
   onClearFocusEvent,
@@ -73,6 +77,7 @@ export function DailyTab({
   onToggleVisited,
   favoritePocketIds,
   onOpenPocket,
+  onOpenExpenses,
   onNotify,
 }: DailyTabProps) {
   const [activeEventIdx, setActiveEventIdx] = useState<number | null>(null);
@@ -418,6 +423,14 @@ export function DailyTab({
               回到今日 (D{todayTripDay})
             </button>
           )}
+          <button
+            type="button"
+            onClick={() => onOpenExpenses(day.day)}
+            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-rule bg-surface px-3 py-1.5 text-xs font-medium text-ink-secondary transition-colors hover:border-brass hover:text-brass whitespace-nowrap tabular-nums"
+          >
+            <Wallet className="h-3.5 w-3.5 text-brass" />
+            {dayExpenseTwd > 0 ? `NT$ ${dayExpenseTwd.toLocaleString('en-US')}` : '記帳'}
+          </button>
           <a
             href={fullRouteUrl}
             target="_blank"

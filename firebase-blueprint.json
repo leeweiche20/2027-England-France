@@ -1,0 +1,218 @@
+{
+  "entities": {
+    "TripSyncState": {
+      "title": "TripSyncState",
+      "description": "Compact per-user state document syncing checklist checks, visited stops, and favorite pocket spots across devices.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Authenticated user UID owning this sync state.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "checkedIds": {
+          "type": "array",
+          "description": "Bounded list of checked checklist item IDs (max 150)."
+        },
+        "visitedStopKeys": {
+          "type": "array",
+          "description": "Bounded list of visited stop keys like 'd1-0' (max 250)."
+        },
+        "favoritePocketIds": {
+          "type": "array",
+          "description": "Bounded list of favorited pocket spot IDs (max 200)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when state was last updated."
+        }
+      },
+      "required": ["ownerId", "checkedIds", "visitedStopKeys", "favoritePocketIds", "updatedAt"]
+    },
+    "CustomChecklistItem": {
+      "title": "CustomChecklistItem",
+      "description": "A user-added checklist item synced across devices.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Authenticated user UID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "text": {
+          "type": "string",
+          "description": "Checklist item text.",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when item was created."
+        }
+      },
+      "required": ["ownerId", "text", "createdAt"]
+    },
+    "ReservationMemoDoc": {
+      "title": "ReservationMemoDoc",
+      "description": "User-edited reservation memo overlay keyed by reservation memo ID.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Authenticated user UID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "provider": {
+          "type": "string",
+          "description": "Booking platform or vendor name.",
+          "maxLength": 120
+        },
+        "code": {
+          "type": "string",
+          "description": "Reservation confirmation code.",
+          "maxLength": 120
+        },
+        "notes": {
+          "type": "string",
+          "description": "Personal notes for the booking.",
+          "maxLength": 1000
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when memo was last saved."
+        }
+      },
+      "required": ["ownerId", "provider", "code", "notes", "updatedAt"]
+    },
+    "TripExpense": {
+      "title": "TripExpense",
+      "description": "An individual travel expense recorded with original currency and TWD conversion snapshot.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Authenticated user UID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "day": {
+          "type": "integer",
+          "description": "Trip day number from 1 to 15."
+        },
+        "title": {
+          "type": "string",
+          "description": "Short expense description.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "category": {
+          "type": "string",
+          "description": "Expense category.",
+          "enum": ["food", "transit", "ticket", "shopping", "lodging", "other"]
+        },
+        "currency": {
+          "type": "string",
+          "description": "Currency used for the expense.",
+          "enum": ["GBP", "EUR", "TWD"]
+        },
+        "amount": {
+          "type": "number",
+          "description": "Original currency amount (> 0, <= 10000000)."
+        },
+        "rateToTwd": {
+          "type": "number",
+          "description": "Exchange rate snapshot to TWD at record time (> 0, <= 500)."
+        },
+        "amountTwd": {
+          "type": "number",
+          "description": "Converted amount in TWD (>= 0, <= 500000000)."
+        },
+        "paymentMethod": {
+          "type": "string",
+          "description": "Payment method used.",
+          "enum": ["card", "cash", "applepay"]
+        },
+        "note": {
+          "type": "string",
+          "description": "Optional note about the expense.",
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when expense was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when expense was last updated."
+        }
+      },
+      "required": [
+        "ownerId",
+        "day",
+        "title",
+        "category",
+        "currency",
+        "amount",
+        "rateToTwd",
+        "amountTwd",
+        "paymentMethod",
+        "note",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TripSettings": {
+      "title": "TripSettings",
+      "description": "Optional user preferences for the trip such as total TWD budget.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Authenticated user UID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "budgetTwd": {
+          "type": "number",
+          "description": "Optional total trip budget target in TWD (0 means unset)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when settings were updated."
+        }
+      },
+      "required": ["ownerId", "budgetTwd", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/tripState/{stateId}": {
+      "schema": { "$ref": "TripSyncState" },
+      "description": "Owner-only compact trip progress state document (stateId = 'main')."
+    },
+    "/users/{userId}/customChecks/{itemId}": {
+      "schema": { "$ref": "CustomChecklistItem" },
+      "description": "Owner-only custom checklist items."
+    },
+    "/users/{userId}/memos/{memoId}": {
+      "schema": { "$ref": "ReservationMemoDoc" },
+      "description": "Owner-only reservation confirmation memos."
+    },
+    "/users/{userId}/expenses/{expenseId}": {
+      "schema": { "$ref": "TripExpense" },
+      "description": "Owner-only recorded travel expenses with FX conversion snapshots."
+    },
+    "/users/{userId}/tripMeta/{metaId}": {
+      "schema": { "$ref": "TripSettings" },
+      "description": "Owner-only trip settings such as budget target (metaId = 'settings')."
+    }
+  }
+}
