@@ -327,15 +327,15 @@ export default function App() {
   }, []);
 
   return (
-    <div className="min-h-screen bg-paper text-ink pb-20 md:pb-8">
-      {/* Strict 3-Zone Sticky Top Bar */}
-      <header className="sticky top-0 z-40 border-b border-rule bg-paper/92 backdrop-blur-md">
-        <div className="mx-auto flex h-14 max-w-[1220px] items-center justify-between gap-4 px-4 md:gap-8 md:px-6">
+    <div className="min-h-dvh bg-paper text-ink pt-[calc(3.5rem+env(safe-area-inset-top))] pb-20 md:pb-8">
+      {/* Strict 3-Zone Fixed Top Bar (safe on iOS/Android mobile & standalone PWA) */}
+      <header className="fixed top-0 left-0 right-0 z-40 border-b border-rule bg-paper/95 backdrop-blur-md pt-safe">
+        <div className="mx-auto flex h-14 max-w-[1220px] items-center justify-between gap-2 px-3 sm:gap-4 sm:px-4 md:gap-8 md:px-6">
           {/* Zone 1: Single-element brand wordmark */}
           <button
             type="button"
             onClick={() => switchTab('overview')}
-            className="font-editorial text-lg font-semibold tracking-tight text-ink whitespace-nowrap shrink-0 hover:text-brass transition-colors"
+            className="font-editorial text-base font-semibold tracking-tight text-ink whitespace-nowrap shrink-0 hover:text-brass transition-colors sm:text-lg"
           >
             2027 英法行程
           </button>
@@ -366,14 +366,14 @@ export default function App() {
           </nav>
 
           {/* Zone 3: PWA Install + Search */}
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0 sm:gap-2">
             <PWAInstallButton />
             <button
               type="button"
               onClick={() => setSearchOpen(true)}
-              className="inline-flex min-h-[36px] items-center gap-2 rounded-lg border border-rule bg-surface px-3.5 py-1.5 text-xs font-medium text-ink-secondary transition-colors hover:border-brass hover:text-ink whitespace-nowrap shrink-0"
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-rule bg-surface px-3 py-1.5 text-xs font-medium text-ink-secondary transition-colors hover:border-brass hover:text-ink whitespace-nowrap shrink-0 sm:gap-2 sm:px-3.5"
             >
-              <Search className="h-3.5 w-3.5" />
+              <Search className="h-3.5 w-3.5 shrink-0" />
               <span>搜尋</span>
               <kbd className="hidden sm:inline font-data text-[10px] text-ink-muted">⌘K</kbd>
             </button>

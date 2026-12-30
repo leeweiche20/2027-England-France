@@ -24,10 +24,20 @@
 }
 
 @layer base {
-  html,
+  html {
+    margin: 0;
+    padding: 0;
+    background-color: var(--color-paper);
+    color: var(--color-ink);
+    font-family: var(--font-sans-ui);
+    -webkit-font-smoothing: antialiased;
+    scroll-padding-top: calc(4.5rem + env(safe-area-inset-top));
+  }
+
   body {
     margin: 0;
     padding: 0;
+    min-height: 100dvh;
     background-color: var(--color-paper);
     color: var(--color-ink);
     font-family: var(--font-sans-ui);
@@ -101,7 +111,11 @@
   scrollbar-width: none;
 }
 
-/* Safe area padding for mobile bottom nav */
+/* Safe area padding for fixed mobile top header & bottom nav */
+.pt-safe {
+  padding-top: env(safe-area-inset-top);
+}
+
 .pb-safe {
   padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
 }
