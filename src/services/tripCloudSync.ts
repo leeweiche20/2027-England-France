@@ -18,7 +18,9 @@ import {
 import type { ChecklistItem, ReservationMemo } from '../data/itineraryData';
 import {
   clampString,
+  isMemberId,
   sanitizeExpenseId,
+  sanitizeSplitMembers,
   SCHEMA_LIMITS,
   type ExpenseCategory,
   type ExpenseCurrency,
@@ -251,6 +253,8 @@ export function subscribeExpenses(
           rateToTwd: typeof d.rateToTwd === 'number' ? d.rateToTwd : 1,
           amountTwd: typeof d.amountTwd === 'number' ? d.amountTwd : 0,
           paymentMethod: (d.paymentMethod as PaymentMethod) || 'card',
+          paidBy: isMemberId(d.paidBy) ? d.paidBy : 'me',
+          splitBetween: sanitizeSplitMembers(d.splitBetween),
           note: typeof d.note === 'string' ? d.note : '',
           createdAtMs: toMs(d.createdAt),
           updatedAtMs: toMs(d.updatedAt),
@@ -287,6 +291,8 @@ function buildExpensePayload(uid: string, item: Omit<TripExpenseItem, 'id' | 'cr
     rateToTwd: Math.round(rateToTwd * 10000) / 10000,
     amountTwd,
     paymentMethod: item.paymentMethod,
+    paidBy: isMemberId(item.paidBy) ? item.paidBy : 'me',
+    splitBetween: sanitizeSplitMembers(item.splitBetween),
     note,
   };
 }
@@ -326,6 +332,8 @@ export async function updateExpense(
       rateToTwd: payload.rateToTwd,
       amountTwd: payload.amountTwd,
       paymentMethod: payload.paymentMethod,
+      paidBy: payload.paidBy,
+      splitBetween: payload.splitBetween,
       note: payload.note,
       updatedAt: serverTimestamp(),
     });
@@ -512,3 +520,296 @@ export async function mergeLocalBundleToCloud(
     handleFirestoreError(error, OperationType.WRITE, statePath);
   }
 }
+
+// ---------- Shared 4-Member Trip Ledger (John, Sharon, Hailyn, Arthur) ----------
+export const SHARED_TRIP_ID = 'uk-fr-2027';
+
+export interface SharedTripSettingsData {
+  budgetTwd: number;
+  extraMemberEmails: string[];
+  updatedAtMs: number;
+}
+
+function buildSharedExpensePayload(
+  uid: string,
+  email: string,
+  item: Omit<TripExpenseItem, 'id' | 'createdAtMs' | 'updatedAtMs'>
+) {
+  const day = Math.min(15, Math.max(1, Math.round(item.day)));
+  const title = clampString(item.title, SCHEMA_LIMITS.expenseTitleMaxLength) || '未命名消費';
+  const amount = Math.min(SCHEMA_LIMITS.maxAmount, Math.max(0.01, Number(item.amount) || 0.01));
+  const rateToTwd = Math.min(
+    SCHEMA_LIMITS.maxRateToTwd,
+    Math.max(0.01, item.currency === 'TWD' ? 1 : Number(item.rateToTwd) || 1)
+  );
+  const amountTwd = Math.min(500000000, Math.max(0, Math.round(amount * rateToTwd)));
+  const note = clampString(item.note || '', SCHEMA_LIMITS.expenseNoteMaxLength);
+
+  return {
+    tripId: SHARED_TRIP_ID,
+    createdByUid: uid,
+    createdByEmail: email.trim().toLowerCase().slice(0, 120),
+    day,
+    title,
+    category: item.category,
+    currency: item.currency,
+    amount: Math.round(amount * 100) / 100,
+    rateToTwd: Math.round(rateToTwd * 10000) / 10000,
+    amountTwd,
+    paymentMethod: item.paymentMethod,
+    paidBy: isMemberId(item.paidBy) ? item.paidBy : 'me',
+    splitBetween: sanitizeSplitMembers(item.splitBetween),
+    note,
+  };
+}
+
+export function subscribeSharedExpenses(
+  onData: (items: TripExpenseItem[]) => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  const path = `sharedTrips/${SHARED_TRIP_ID}/expenses`;
+  const q = query(collection(db, path), where('tripId', '==', SHARED_TRIP_ID), limit(300));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list: TripExpenseItem[] = [];
+      snap.forEach((docSnap) => {
+        const d = docSnap.data();
+        list.push({
+          id: docSnap.id,
+          day: typeof d.day === 'number' ? d.day : 1,
+          title: typeof d.title === 'string' ? d.title : '',
+          category: (d.category as ExpenseCategory) || 'other',
+          currency: (d.currency as ExpenseCurrency) || 'GBP',
+          amount: typeof d.amount === 'number' ? d.amount : 0,
+          rateToTwd: typeof d.rateToTwd === 'number' ? d.rateToTwd : 1,
+          amountTwd: typeof d.amountTwd === 'number' ? d.amountTwd : 0,
+          paymentMethod: (d.paymentMethod as PaymentMethod) || 'card',
+          paidBy: isMemberId(d.paidBy) ? d.paidBy : 'me',
+          splitBetween: sanitizeSplitMembers(d.splitBetween),
+          note: typeof d.note === 'string' ? d.note : '',
+          createdAtMs: toMs(d.createdAt),
+          updatedAtMs: toMs(d.updatedAt),
+        });
+      });
+      list.sort((a, b) => b.day - a.day || b.createdAtMs - a.createdAtMs);
+      onData(list);
+    },
+    (error) => {
+      if (onError) onError(error);
+      else handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+export async function createSharedExpense(
+  uid: string,
+  email: string,
+  item: TripExpenseItem
+): Promise<void> {
+  const safeId = sanitizeExpenseId(item.id);
+  const path = `sharedTrips/${SHARED_TRIP_ID}/expenses/${safeId}`;
+  const payload = buildSharedExpensePayload(uid, email, item);
+  try {
+    await setDoc(doc(db, 'sharedTrips', SHARED_TRIP_ID, 'expenses', safeId), {
+      ...payload,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateSharedExpense(
+  uid: string,
+  email: string,
+  item: TripExpenseItem
+): Promise<void> {
+  const safeId = sanitizeExpenseId(item.id);
+  const path = `sharedTrips/${SHARED_TRIP_ID}/expenses/${safeId}`;
+  const payload = buildSharedExpensePayload(uid, email, item);
+  try {
+    await updateDoc(doc(db, 'sharedTrips', SHARED_TRIP_ID, 'expenses', safeId), {
+      day: payload.day,
+      title: payload.title,
+      category: payload.category,
+      currency: payload.currency,
+      amount: payload.amount,
+      rateToTwd: payload.rateToTwd,
+      amountTwd: payload.amountTwd,
+      paymentMethod: payload.paymentMethod,
+      paidBy: payload.paidBy,
+      splitBetween: payload.splitBetween,
+      note: payload.note,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteSharedExpense(id: string): Promise<void> {
+  const safeId = sanitizeExpenseId(id);
+  const path = `sharedTrips/${SHARED_TRIP_ID}/expenses/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'sharedTrips', SHARED_TRIP_ID, 'expenses', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export function subscribeSharedSettings(
+  onData: (settings: SharedTripSettingsData | null) => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  const path = `sharedTrips/${SHARED_TRIP_ID}/meta/settings`;
+  const ref = doc(db, 'sharedTrips', SHARED_TRIP_ID, 'meta', 'settings');
+  return onSnapshot(
+    ref,
+    (snap) => {
+      if (!snap.exists()) {
+        onData(null);
+        return;
+      }
+      const d = snap.data();
+      const rawEmails = Array.isArray(d.extraMemberEmails) ? d.extraMemberEmails : [];
+      const extraMemberEmails = rawEmails
+        .filter((e): e is string => typeof e === 'string' && e.trim().length >= 3)
+        .map((e) => e.trim().toLowerCase())
+        .slice(0, 5);
+      onData({
+        budgetTwd: typeof d.budgetTwd === 'number' ? d.budgetTwd : 0,
+        extraMemberEmails,
+        updatedAtMs: toMs(d.updatedAt),
+      });
+    },
+    (error) => {
+      if (onError) onError(error);
+      else handleFirestoreError(error, OperationType.GET, path);
+    }
+  );
+}
+
+export async function saveSharedBudget(
+  uid: string,
+  budgetTwd: number,
+  currentExtraEmails: string[],
+  isOwner: boolean
+): Promise<void> {
+  const safeBudget = Math.min(SCHEMA_LIMITS.maxBudgetTwd, Math.max(0, Math.round(budgetTwd) || 0));
+  const path = `sharedTrips/${SHARED_TRIP_ID}/meta/settings`;
+  const ref = doc(db, 'sharedTrips', SHARED_TRIP_ID, 'meta', 'settings');
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setDoc(ref, {
+        tripId: SHARED_TRIP_ID,
+        budgetTwd: safeBudget,
+        extraMemberEmails: isOwner ? currentExtraEmails.slice(0, 5) : [],
+        updatedByUid: uid,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(ref, {
+        budgetTwd: safeBudget,
+        updatedByUid: uid,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function saveSharedExtraMembers(
+  uid: string,
+  currentBudgetTwd: number,
+  emails: string[]
+): Promise<void> {
+  const cleanEmails = Array.from(
+    new Set(
+      emails
+        .map((e) => e.trim().toLowerCase())
+        .filter((e) => e.length >= 3 && e.length <= 120 && e.includes('@'))
+    )
+  ).slice(0, 5);
+  const path = `sharedTrips/${SHARED_TRIP_ID}/meta/settings`;
+  const ref = doc(db, 'sharedTrips', SHARED_TRIP_ID, 'meta', 'settings');
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setDoc(ref, {
+        tripId: SHARED_TRIP_ID,
+        budgetTwd: Math.min(SCHEMA_LIMITS.maxBudgetTwd, Math.max(0, Math.round(currentBudgetTwd) || 0)),
+        extraMemberEmails: cleanEmails,
+        updatedByUid: uid,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(ref, {
+        extraMemberEmails: cleanEmails,
+        updatedByUid: uid,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function mergeExpensesToShared(
+  uid: string,
+  email: string,
+  localExpenses: TripExpenseItem[],
+  localBudgetTwd: number,
+  onlyIfSharedEmpty = false
+): Promise<{ uploaded: boolean; mergedCount: number }> {
+  const path = `sharedTrips/${SHARED_TRIP_ID}/expenses`;
+  try {
+    const existingSnap = await getDocs(
+      query(collection(db, path), where('tripId', '==', SHARED_TRIP_ID), limit(300))
+    );
+    if (onlyIfSharedEmpty && !existingSnap.empty) {
+      return { uploaded: false, mergedCount: 0 };
+    }
+    const existingIds = new Set(existingSnap.docs.map((d) => d.id));
+    const batch = writeBatch(db);
+    let mergedCount = 0;
+
+    for (const exp of localExpenses.slice(0, 150)) {
+      const safeId = sanitizeExpenseId(exp.id);
+      if (existingIds.has(safeId)) continue;
+      const payload = buildSharedExpensePayload(uid, email, exp);
+      batch.set(doc(db, 'sharedTrips', SHARED_TRIP_ID, 'expenses', safeId), {
+        ...payload,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      mergedCount += 1;
+    }
+
+    const settingsRef = doc(db, 'sharedTrips', SHARED_TRIP_ID, 'meta', 'settings');
+    const settingsSnap = await getDoc(settingsRef);
+    if (!settingsSnap.exists() && localBudgetTwd > 0) {
+      batch.set(settingsRef, {
+        tripId: SHARED_TRIP_ID,
+        budgetTwd: Math.min(SCHEMA_LIMITS.maxBudgetTwd, Math.round(localBudgetTwd)),
+        extraMemberEmails: [],
+        updatedByUid: uid,
+        updatedAt: serverTimestamp(),
+      });
+      mergedCount += 1;
+    }
+
+    if (mergedCount === 0) {
+      return { uploaded: false, mergedCount: 0 };
+    }
+
+    await batch.commit();
+    return { uploaded: true, mergedCount };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+

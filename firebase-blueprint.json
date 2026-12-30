@@ -138,6 +138,15 @@
           "description": "Payment method used.",
           "enum": ["card", "cash", "applepay"]
         },
+        "paidBy": {
+          "type": "string",
+          "description": "Member who paid for the expense.",
+          "enum": ["me", "sharon", "hailyn", "arthur"]
+        },
+        "splitBetween": {
+          "type": "array",
+          "description": "Subset of members sharing the expense equally (1 to 4 unique IDs from me/sharon/hailyn/arthur)."
+        },
         "note": {
           "type": "string",
           "description": "Optional note about the expense.",
@@ -164,6 +173,8 @@
         "rateToTwd",
         "amountTwd",
         "paymentMethod",
+        "paidBy",
+        "splitBetween",
         "note",
         "createdAt",
         "updatedAt"
@@ -191,6 +202,132 @@
         }
       },
       "required": ["ownerId", "budgetTwd", "updatedAt"]
+    },
+    "SharedTripExpense": {
+      "title": "SharedTripExpense",
+      "description": "An expense in the shared 4-person trip ledger (John, Sharon, Hailyn, Arthur).",
+      "type": "object",
+      "properties": {
+        "tripId": {
+          "type": "string",
+          "description": "Shared trip identifier (uk-fr-2027).",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdByUid": {
+          "type": "string",
+          "description": "UID of the member who created this expense.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdByEmail": {
+          "type": "string",
+          "description": "Lowercase email of the member who created this expense.",
+          "maxLength": 120
+        },
+        "day": {
+          "type": "integer",
+          "description": "Trip day number from 1 to 15."
+        },
+        "title": {
+          "type": "string",
+          "description": "Short expense description.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "category": {
+          "type": "string",
+          "enum": ["food", "transit", "ticket", "shopping", "lodging", "other"]
+        },
+        "currency": {
+          "type": "string",
+          "enum": ["GBP", "EUR", "TWD"]
+        },
+        "amount": {
+          "type": "number",
+          "description": "Original currency amount (> 0, <= 10000000)."
+        },
+        "rateToTwd": {
+          "type": "number",
+          "description": "Exchange rate snapshot to TWD (> 0, <= 500)."
+        },
+        "amountTwd": {
+          "type": "number",
+          "description": "Converted amount in TWD (>= 0, <= 500000000)."
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["card", "cash", "applepay"]
+        },
+        "paidBy": {
+          "type": "string",
+          "enum": ["me", "sharon", "hailyn", "arthur"]
+        },
+        "splitBetween": {
+          "type": "array",
+          "description": "Subset of members sharing the expense equally (1 to 4 IDs)."
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "tripId",
+        "createdByUid",
+        "createdByEmail",
+        "day",
+        "title",
+        "category",
+        "currency",
+        "amount",
+        "rateToTwd",
+        "amountTwd",
+        "paymentMethod",
+        "paidBy",
+        "splitBetween",
+        "note",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SharedTripSettings": {
+      "title": "SharedTripSettings",
+      "description": "Shared trip budget and owner-managed extra member emails (e.g., Arthur).",
+      "type": "object",
+      "properties": {
+        "tripId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "budgetTwd": {
+          "type": "number",
+          "description": "Shared total trip budget in TWD."
+        },
+        "extraMemberEmails": {
+          "type": "array",
+          "description": "Owner-added lowercase emails granted access to the shared ledger (max 5)."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["tripId", "budgetTwd", "extraMemberEmails", "updatedByUid", "updatedAt"]
     }
   },
   "firestore": {
@@ -213,6 +350,14 @@
     "/users/{userId}/tripMeta/{metaId}": {
       "schema": { "$ref": "TripSettings" },
       "description": "Owner-only trip settings such as budget target (metaId = 'settings')."
+    },
+    "/sharedTrips/{tripId}/expenses/{expenseId}": {
+      "schema": { "$ref": "SharedTripExpense" },
+      "description": "Allowlisted 4-member shared trip expenses."
+    },
+    "/sharedTrips/{tripId}/meta/{metaId}": {
+      "schema": { "$ref": "SharedTripSettings" },
+      "description": "Shared trip budget and extra member allowlist (metaId = 'settings')."
     }
   }
 }

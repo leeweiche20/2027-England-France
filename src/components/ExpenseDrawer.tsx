@@ -1,22 +1,32 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowRight,
   Check,
+  ChevronDown,
   Cloud,
   Pencil,
   Plus,
   Trash2,
+  Users,
   X,
 } from 'lucide-react';
 import { itineraryData } from '../data/itineraryData';
 import type { ExchangeRates } from '../services/currency';
 import {
+  ALL_MEMBER_IDS,
+  calculateMemberSettlement,
   CURRENCY_META,
   EXPENSE_CATEGORIES,
   formatCurrencyAmount,
+  getMemberName,
+  isMemberId,
   PAYMENT_METHODS,
+  sanitizeSplitMembers,
   SCHEMA_LIMITS,
+  TRIP_MEMBERS,
   type ExpenseCategory,
   type ExpenseCurrency,
+  type MemberId,
   type PaymentMethod,
   type TripExpenseItem,
 } from '../types/expense';
@@ -32,11 +42,13 @@ type ExpenseFilter = 'all' | 'day' | 'uk' | 'fr';
 interface ExpenseDrawerProps {
   open: boolean;
   currentDay: number;
+  defaultPayer: MemberId;
   prefill: ExpensePrefill | null;
   expenses: TripExpenseItem[];
   budgetTwd: number;
   rates: ExchangeRates;
   isCloudSignedIn: boolean;
+  isSharedLedger: boolean;
   onClearPrefill: () => void;
   onSaveExpense: (item: TripExpenseItem, isEdit: boolean) => Promise<void> | void;
   onDeleteExpense: (id: string) => Promise<void> | void;
@@ -45,14 +57,23 @@ interface ExpenseDrawerProps {
   onClose: () => void;
 }
 
+function formatSplitLabel(rawSplit: MemberId[]): string {
+  const members = sanitizeSplitMembers(rawSplit);
+  if (members.length === ALL_MEMBER_IDS.length) return '4 人平分';
+  if (members.length === 1) return `僅 ${getMemberName(members[0])}`;
+  return members.map(getMemberName).join('、');
+}
+
 export function ExpenseDrawer({
   open,
   currentDay,
+  defaultPayer,
   prefill,
   expenses,
   budgetTwd,
   rates,
   isCloudSignedIn,
+  isSharedLedger,
   onClearPrefill,
   onSaveExpense,
   onDeleteExpense,
@@ -61,6 +82,8 @@ export function ExpenseDrawer({
   onClose,
 }: ExpenseDrawerProps) {
   const [filter, setFilter] = useState<ExpenseFilter>('all');
+  const [memberFilter, setMemberFilter] = useState<MemberId | 'all'>('all');
+  const [settlementOpen, setSettlementOpen] = useState(true);
   const [formOpen, setFormOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -72,6 +95,8 @@ export function ExpenseDrawer({
   const [currency, setCurrency] = useState<ExpenseCurrency>(currentDay >= 8 ? 'EUR' : 'GBP');
   const [amountInput, setAmountInput] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('card');
+  const [paidBy, setPaidBy] = useState<MemberId>('me');
+  const [splitBetween, setSplitBetween] = useState<MemberId[]>([...ALL_MEMBER_IDS]);
   const [note, setNote] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -89,6 +114,8 @@ export function ExpenseDrawer({
       setTitle('');
       setCategory('food');
       setPaymentMethod('card');
+      setPaidBy(defaultPayer);
+      setSplitBetween([...ALL_MEMBER_IDS]);
       setNote('');
       setFormError(null);
       setFormOpen(true);
@@ -96,8 +123,9 @@ export function ExpenseDrawer({
     } else if (!formOpen) {
       setDay(currentDay);
       setCurrency(currentDay >= 8 ? 'EUR' : 'GBP');
+      setPaidBy(defaultPayer);
     }
-  }, [open, prefill, currentDay, formOpen, onClearPrefill]);
+  }, [open, prefill, currentDay, defaultPayer, formOpen, onClearPrefill]);
 
   useEffect(() => {
     if (!open) return;
@@ -132,14 +160,21 @@ export function ExpenseDrawer({
     return { totalTwd, totalGbp, totalEur, totalRawTwd, byCat };
   }, [expenses]);
 
+  const settlement = useMemo(() => calculateMemberSettlement(expenses), [expenses]);
+
   const filteredExpenses = useMemo(() => {
     return expenses.filter((e) => {
-      if (filter === 'day') return e.day === currentDay;
-      if (filter === 'uk') return e.day <= 7;
-      if (filter === 'fr') return e.day >= 8;
+      if (filter === 'day' && e.day !== currentDay) return false;
+      if (filter === 'uk' && e.day > 7) return false;
+      if (filter === 'fr' && e.day < 8) return false;
+      if (memberFilter !== 'all') {
+        const payer = isMemberId(e.paidBy) ? e.paidBy : 'me';
+        const split = sanitizeSplitMembers(e.splitBetween);
+        if (payer !== memberFilter && !split.includes(memberFilter)) return false;
+      }
       return true;
     });
-  }, [expenses, filter, currentDay]);
+  }, [expenses, filter, memberFilter, currentDay]);
 
   const filteredTwd = useMemo(
     () => filteredExpenses.reduce((sum, e) => sum + e.amountTwd, 0),
@@ -162,6 +197,17 @@ export function ExpenseDrawer({
 
   const previewTwd = Math.round(parsedAmount * previewRate);
 
+  const toggleSplitMember = (id: MemberId) => {
+    setSplitBetween((prev) => {
+      const exists = prev.includes(id);
+      if (exists) {
+        if (prev.length === 1) return prev; // Keep at least 1 member
+        return prev.filter((m) => m !== id);
+      }
+      return ALL_MEMBER_IDS.filter((m) => m === id || prev.includes(m));
+    });
+  };
+
   const startNewExpense = () => {
     setEditingId(null);
     setDay(currentDay);
@@ -170,6 +216,8 @@ export function ExpenseDrawer({
     setCurrency(currentDay >= 8 ? 'EUR' : 'GBP');
     setAmountInput('');
     setPaymentMethod('card');
+    setPaidBy(defaultPayer);
+    setSplitBetween([...ALL_MEMBER_IDS]);
     setNote('');
     setFormError(null);
     setFormOpen(true);
@@ -183,6 +231,8 @@ export function ExpenseDrawer({
     setCurrency(item.currency);
     setAmountInput(String(item.amount));
     setPaymentMethod(item.paymentMethod);
+    setPaidBy(isMemberId(item.paidBy) ? item.paidBy : 'me');
+    setSplitBetween(sanitizeSplitMembers(item.splitBetween));
     setNote(item.note);
     setFormError(null);
     setFormOpen(true);
@@ -219,6 +269,8 @@ export function ExpenseDrawer({
         rateToTwd: Math.round(rateToTwd * 10000) / 10000,
         amountTwd: Math.round(parsedAmount * rateToTwd),
         paymentMethod,
+        paidBy,
+        splitBetween: sanitizeSplitMembers(splitBetween),
         note: note.trim().slice(0, SCHEMA_LIMITS.expenseNoteMaxLength),
         createdAtMs: existing?.createdAtMs ?? nowMs,
         updatedAtMs: nowMs,
@@ -233,7 +285,10 @@ export function ExpenseDrawer({
 
   const handleSaveBudgetClick = async () => {
     const num = Number.parseFloat(budgetInput.replace(/,/g, '').trim());
-    const nextBudget = Number.isFinite(num) && num >= 0 ? Math.min(SCHEMA_LIMITS.maxBudgetTwd, Math.round(num)) : 0;
+    const nextBudget =
+      Number.isFinite(num) && num >= 0
+        ? Math.min(SCHEMA_LIMITS.maxBudgetTwd, Math.round(num))
+        : 0;
     await onSaveBudget(nextBudget);
     setEditingBudget(false);
   };
@@ -259,11 +314,15 @@ export function ExpenseDrawer({
         <div className="flex items-center justify-between border-b border-rule px-5 py-4 shrink-0">
           <div>
             <h3 id="expense-drawer-title" className="font-editorial text-lg font-semibold text-ink">
-              旅費記帳
+              {isSharedLedger ? '四人共用帳本' : '旅費記帳'}
             </h3>
             <p className="text-xs text-ink-muted">
-              {isCloudSignedIn ? '已連線雲端同步' : '目前僅存此裝置'} · 匯率{' '}
-              {rates.isFallback ? '參考值' : rates.date}
+              {isSharedLedger
+                ? '即時同步給所有成員'
+                : isCloudSignedIn
+                ? '個人雲端同步中'
+                : '目前僅存此裝置'}{' '}
+              · 匯率 {rates.isFallback ? '參考值' : rates.date}
             </p>
           </div>
           <div className="flex items-center gap-1.5">
@@ -327,7 +386,9 @@ export function ExpenseDrawer({
               {totals.totalRawTwd > 0 && (
                 <span>台幣 {formatCurrencyAmount(totals.totalRawTwd, 'TWD')}</span>
               )}
-              {expenses.length === 0 && <span className="font-sans text-ink-muted">尚未新增任何消費</span>}
+              {expenses.length === 0 && (
+                <span className="font-sans text-ink-muted">尚未新增任何消費</span>
+              )}
             </div>
 
             {/* Optional Budget Progress */}
@@ -397,6 +458,104 @@ export function ExpenseDrawer({
               )}
             </div>
           </div>
+
+          {/* 4-Member Settlement Card */}
+          {expenses.length > 0 && (
+            <div className="rounded-xl border border-rule bg-surface">
+              <button
+                type="button"
+                onClick={() => setSettlementOpen((prev) => !prev)}
+                className="flex w-full items-center justify-between px-4 py-3 text-left"
+              >
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink">
+                  <Users className="h-3.5 w-3.5 text-brass" />
+                  成員結算（John・Sharon・Hailyn・Arthur）
+                </span>
+                <ChevronDown
+                  className={`h-4 w-4 text-ink-muted transition-transform ${
+                    settlementOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+
+              {settlementOpen && (
+                <div className="space-y-3 border-t border-rule px-4 py-3">
+                  <div className="grid grid-cols-2 gap-2">
+                    {settlement.summaries.map((s) => {
+                      const meta = TRIP_MEMBERS.find((m) => m.id === s.id);
+                      const netPositive = s.netTwd > 0;
+                      const netNegative = s.netTwd < 0;
+                      return (
+                        <div
+                          key={s.id}
+                          className="rounded-lg border border-rule bg-paper/70 px-3 py-2"
+                        >
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink">
+                              <span
+                                className={`inline-flex h-4 w-4 items-center justify-center rounded-full text-[10px] font-bold ${
+                                  meta?.badgeClass ?? 'bg-ink text-white'
+                                }`}
+                              >
+                                {meta?.initial}
+                              </span>
+                              {s.name}
+                            </span>
+                            <span
+                              className={`font-data text-[11px] font-semibold tabular-nums ${
+                                netPositive
+                                  ? 'text-forest'
+                                  : netNegative
+                                  ? 'text-paris'
+                                  : 'text-ink-muted'
+                              }`}
+                            >
+                              {netPositive
+                                ? `+${s.netTwd.toLocaleString('en-US')}`
+                                : netNegative
+                                ? s.netTwd.toLocaleString('en-US')
+                                : '已結清'}
+                            </span>
+                          </div>
+                          <div className="mt-1 flex items-center justify-between font-data text-[10.5px] text-ink-muted tabular-nums">
+                            <span>代墊 {s.paidTwd.toLocaleString('en-US')}</span>
+                            <span>應攤 {s.shareTwd.toLocaleString('en-US')}</span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {settlement.transfers.length > 0 ? (
+                    <div className="rounded-lg bg-brass-soft/45 px-3 py-2">
+                      <div className="text-[11px] font-semibold text-brass">建議轉帳（台幣）</div>
+                      <ul className="mt-1 space-y-1">
+                        {settlement.transfers.map((tr, i) => (
+                          <li
+                            key={`${tr.from}-${tr.to}-${i}`}
+                            className="flex items-center justify-between text-xs text-ink"
+                          >
+                            <span className="inline-flex items-center gap-1">
+                              <span className="font-medium">{getMemberName(tr.from)}</span>
+                              <ArrowRight className="h-3 w-3 text-ink-muted" />
+                              <span className="font-medium">{getMemberName(tr.to)}</span>
+                            </span>
+                            <span className="font-data font-semibold tabular-nums">
+                              NT$ {tr.amountTwd.toLocaleString('en-US')}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : (
+                    <div className="text-center text-[11px] text-forest">
+                      目前四人帳目已平衡
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Add / Edit Form */}
           {formOpen && (
@@ -489,11 +648,75 @@ export function ExpenseDrawer({
                     />
                   </div>
                 </div>
-                {parsedAmount > 0 && currency !== 'TWD' && (
+                {parsedAmount > 0 && (
                   <p className="mt-1 font-data text-[11px] text-brass tabular-nums">
-                    自動折合 ≈ NT$ {previewTwd.toLocaleString('en-US')}（匯率 {previewRate.toFixed(2)}）
+                    {currency !== 'TWD'
+                      ? `折合 ≈ NT$ ${previewTwd.toLocaleString('en-US')}（匯率 ${previewRate.toFixed(2)}）· `
+                      : ''}
+                    每人 ≈ NT$ {Math.round(previewTwd / splitBetween.length).toLocaleString('en-US')}
+                    （{splitBetween.length} 人）
                   </p>
                 )}
+              </div>
+
+              {/* Payer */}
+              <div>
+                <label className="text-[11px] font-medium text-ink-muted">誰先付</label>
+                <div className="mt-1 grid grid-cols-4 gap-1.5">
+                  {TRIP_MEMBERS.map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => setPaidBy(m.id)}
+                      className={`rounded-lg border px-2 py-1.5 text-xs font-medium transition-colors ${
+                        paidBy === m.id
+                          ? 'border-ink bg-ink text-white'
+                          : 'border-rule bg-surface text-ink-secondary hover:border-brass hover:text-ink'
+                      }`}
+                    >
+                      {m.name}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Split Between */}
+              <div>
+                <div className="flex items-center justify-between">
+                  <label className="text-[11px] font-medium text-ink-muted">
+                    分攤對象（已選 {splitBetween.length} 人）
+                  </label>
+                  {splitBetween.length < ALL_MEMBER_IDS.length && (
+                    <button
+                      type="button"
+                      onClick={() => setSplitBetween([...ALL_MEMBER_IDS])}
+                      className="text-[11px] font-medium text-london hover:text-brass"
+                    >
+                      全選 4 人
+                    </button>
+                  )}
+                </div>
+                <div className="mt-1 grid grid-cols-4 gap-1.5">
+                  {TRIP_MEMBERS.map((m) => {
+                    const selected = splitBetween.includes(m.id);
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        aria-pressed={selected}
+                        onClick={() => toggleSplitMember(m.id)}
+                        className={`inline-flex items-center justify-center gap-1 rounded-lg border px-2 py-1.5 text-xs font-medium transition-colors ${
+                          selected
+                            ? 'border-brass bg-brass-soft text-ink'
+                            : 'border-rule bg-surface text-ink-muted hover:text-ink'
+                        }`}
+                      >
+                        {selected && <Check className="h-3 w-3 text-brass" />}
+                        {m.name}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
               {/* Category */}
@@ -547,7 +770,7 @@ export function ExpenseDrawer({
                   maxLength={SCHEMA_LIMITS.expenseNoteMaxLength}
                   value={note}
                   onChange={(e) => setNote(e.target.value)}
-                  placeholder="例如 兩人合計、含 12.5% 服務費"
+                  placeholder="例如 含 12.5% 服務費"
                   className="mt-1 w-full rounded-lg border border-rule bg-surface px-3 py-2 text-xs text-ink outline-none focus:border-brass"
                 />
               </div>
@@ -598,7 +821,7 @@ export function ExpenseDrawer({
           )}
 
           {/* Filter Strip + Expense List */}
-          <div className="space-y-3">
+          <div className="space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <div className="inline-flex rounded-lg bg-surface-muted p-0.5">
                 {(
@@ -628,6 +851,36 @@ export function ExpenseDrawer({
               </span>
             </div>
 
+            {expenses.length > 0 && (
+              <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+                <button
+                  type="button"
+                  onClick={() => setMemberFilter('all')}
+                  className={`rounded-md px-2 py-1 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    memberFilter === 'all'
+                      ? 'bg-ink text-white'
+                      : 'text-ink-muted hover:bg-surface-muted hover:text-ink'
+                  }`}
+                >
+                  全部成員
+                </button>
+                {TRIP_MEMBERS.map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setMemberFilter(m.id)}
+                    className={`rounded-md px-2 py-1 text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                      memberFilter === m.id
+                        ? 'bg-ink text-white'
+                        : 'text-ink-muted hover:bg-surface-muted hover:text-ink'
+                    }`}
+                  >
+                    {m.name}
+                  </button>
+                ))}
+              </div>
+            )}
+
             {filteredExpenses.length === 0 ? (
               <div className="rounded-xl border border-dashed border-rule py-8 text-center text-xs text-ink-muted">
                 此篩選條件目前沒有消費紀錄
@@ -638,6 +891,8 @@ export function ExpenseDrawer({
                   const catMeta = EXPENSE_CATEGORIES.find((c) => c.key === item.category);
                   const pmLabel =
                     PAYMENT_METHODS.find((p) => p.key === item.paymentMethod)?.label ?? '';
+                  const payerName = getMemberName(isMemberId(item.paidBy) ? item.paidBy : 'me');
+                  const splitText = formatSplitLabel(item.splitBetween);
                   return (
                     <div key={item.id} className="flex items-start justify-between gap-3 px-3.5 py-3">
                       <div className="min-w-0 flex-1">
@@ -649,12 +904,11 @@ export function ExpenseDrawer({
                         </div>
                         <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-ink-muted tabular-nums">
                           <span className="font-data font-medium text-brass">D{item.day}</span>
-                          <span>{catMeta?.label}</span>
+                          <span className="font-medium text-ink-secondary">{payerName} 先付</span>
+                          <span>{splitText}</span>
                           <span>{pmLabel}</span>
                           {item.currency !== 'TWD' && (
-                            <span className="font-data">
-                              @{item.rateToTwd.toFixed(2)}
-                            </span>
+                            <span className="font-data">@{item.rateToTwd.toFixed(2)}</span>
                           )}
                         </div>
                         {item.note && (

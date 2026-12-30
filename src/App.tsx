@@ -49,20 +49,33 @@ import {
 import {
   createCustomCheck,
   createExpense,
+  createSharedExpense,
   deleteCustomCheck,
   deleteExpense,
+  deleteSharedExpense,
+  mergeExpensesToShared,
   mergeLocalBundleToCloud,
   saveMemo,
+  saveSharedBudget,
+  saveSharedExtraMembers,
   saveTripBudget,
   saveTripState,
   subscribeCustomChecks,
   subscribeExpenses,
   subscribeMemos,
+  subscribeSharedExpenses,
+  subscribeSharedSettings,
   subscribeTripSettings,
   subscribeTripState,
   updateExpense,
+  updateSharedExpense,
 } from './services/tripCloudSync';
-import type { ExpenseCurrency, TripExpenseItem } from './types/expense';
+import {
+  getDefaultMemberForEmail,
+  isTripOwnerEmailClient,
+  type ExpenseCurrency,
+  type TripExpenseItem,
+} from './types/expense';
 
 type TabKey = 'overview' | 'daily' | 'prep' | 'pocket' | 'guide';
 
@@ -202,6 +215,8 @@ export default function App() {
   const [accountOpen, setAccountOpen] = useState<boolean>(false);
   const [expenseOpen, setExpenseOpen] = useState<boolean>(false);
   const [expensePrefill, setExpensePrefill] = useState<ExpensePrefill | null>(null);
+  const [isSharedMember, setIsSharedMember] = useState<boolean>(false);
+  const [extraMemberEmails, setExtraMemberEmails] = useState<string[]>([]);
 
   const [checkedMap, setCheckedMap] = useState<Record<string, boolean>>(() =>
     readStorage(LS_KEYS.checks, readStorage('uk_fr_2027_clean_v16_compact_checklist', {}))
@@ -236,6 +251,8 @@ export default function App() {
   const expensesRef = useRef(expenses);
   const budgetRef = useRef(budgetTwd);
   const userRef = useRef<User | null>(user);
+  const isSharedMemberRef = useRef<boolean>(isSharedMember);
+  const extraEmailsRef = useRef<string[]>(extraMemberEmails);
 
   checkedRef.current = checkedMap;
   visitedRef.current = visitedStops;
@@ -245,6 +262,8 @@ export default function App() {
   expensesRef.current = expenses;
   budgetRef.current = budgetTwd;
   userRef.current = user;
+  isSharedMemberRef.current = isSharedMember;
+  extraEmailsRef.current = extraMemberEmails;
 
   useEffect(() => writeStorage(LS_KEYS.checks, checkedMap), [checkedMap]);
   useEffect(() => writeStorage(LS_KEYS.customChecks, customItems), [customItems]);
@@ -307,6 +326,8 @@ export default function App() {
       if (!nextUser) {
         setSyncStatus('local');
         setSyncError(null);
+        setIsSharedMember(false);
+        setExtraMemberEmails([]);
       }
     });
     return unsub;
@@ -396,30 +417,77 @@ export default function App() {
       handleCloudError
     );
 
-    const unsubExpenses = subscribeExpenses(
-      cloudUid,
-      (items) => {
-        markSynced();
-        setExpenses(items);
-      },
-      handleCloudError
-    );
+    let unsubPersonalExpenses: (() => void) | null = null;
+    let unsubPersonalSettings: (() => void) | null = null;
+    let unsubSharedExp: (() => void) | null = null;
+    let sharedSeeded = false;
 
-    const unsubSettings = subscribeTripSettings(
-      cloudUid,
+    const attachPersonalLedgerFallback = () => {
+      setIsSharedMember(false);
+      if (unsubPersonalExpenses) return;
+      unsubPersonalExpenses = subscribeExpenses(
+        cloudUid,
+        (items) => {
+          markSynced();
+          setExpenses(items);
+        },
+        handleCloudError
+      );
+      unsubPersonalSettings = subscribeTripSettings(
+        cloudUid,
+        (settings) => {
+          markSynced();
+          if (settings) setBudgetTwd(settings.budgetTwd);
+        },
+        handleCloudError
+      );
+    };
+
+    const unsubSharedMeta = subscribeSharedSettings(
       (settings) => {
         markSynced();
+        setIsSharedMember(true);
+        setExtraMemberEmails(settings?.extraMemberEmails ?? []);
         if (settings) setBudgetTwd(settings.budgetTwd);
+
+        if (!unsubSharedExp) {
+          if (!sharedSeeded && isTripOwnerEmailClient(user?.email)) {
+            sharedSeeded = true;
+            void mergeExpensesToShared(
+              cloudUid,
+              user?.email ?? '',
+              expensesRef.current,
+              budgetRef.current,
+              true
+            ).catch(handleCloudError);
+          }
+          unsubSharedExp = subscribeSharedExpenses(
+            (items) => {
+              markSynced();
+              setExpenses(items);
+            },
+            handleCloudError
+          );
+        }
       },
-      handleCloudError
+      (err) => {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (msg.includes('permission-denied') || msg.includes('Missing or insufficient permissions')) {
+          attachPersonalLedgerFallback();
+        } else {
+          handleCloudError(err);
+        }
+      }
     );
 
     return () => {
       unsubState();
       unsubChecks();
       unsubMemos();
-      unsubExpenses();
-      unsubSettings();
+      unsubSharedMeta();
+      if (unsubSharedExp) unsubSharedExp();
+      if (unsubPersonalExpenses) unsubPersonalExpenses();
+      if (unsubPersonalSettings) unsubPersonalSettings();
       if (stateSaveTimerRef.current !== null) {
         window.clearTimeout(stateSaveTimerRef.current);
         stateSaveTimerRef.current = null;
@@ -427,7 +495,7 @@ export default function App() {
       memoTimersRef.current.forEach((t) => window.clearTimeout(t));
       memoTimersRef.current.clear();
     };
-  }, [authReady, cloudUid, handleCloudError]);
+  }, [authReady, cloudUid, user?.email, handleCloudError]);
 
   const scheduleCloudStateSave = useCallback(
     (
@@ -475,6 +543,7 @@ export default function App() {
 
   const handleMergeLocalToCloud = useCallback(async () => {
     const uid = userRef.current?.emailVerified ? userRef.current.uid : null;
+    const email = userRef.current?.email ?? '';
     if (!uid) return;
     setMerging(true);
     try {
@@ -486,18 +555,44 @@ export default function App() {
           favoritePocketIds: favsRef.current,
           customItems: customItemsRef.current,
           memos: memosRef.current,
-          expenses: expensesRef.current,
-          budgetTwd: budgetRef.current,
+          expenses: isSharedMemberRef.current ? [] : expensesRef.current,
+          budgetTwd: isSharedMemberRef.current ? 0 : budgetRef.current,
         },
         false
       );
-      notify(res.uploaded ? `已將本機資料合併至雲端（${res.mergedCount} 項）` : '雲端已是最新狀態');
+      let totalMerged = res.mergedCount;
+      if (isSharedMemberRef.current) {
+        const sharedRes = await mergeExpensesToShared(
+          uid,
+          email,
+          expensesRef.current,
+          budgetRef.current,
+          false
+        );
+        totalMerged += sharedRes.mergedCount;
+      }
+      notify(totalMerged > 0 ? `已合併至雲端（${totalMerged} 項）` : '雲端已是最新狀態');
     } catch (err) {
       handleCloudError(err);
     } finally {
       setMerging(false);
     }
   }, [handleCloudError, notify]);
+
+  const handleSaveExtraMembers = useCallback(
+    async (emails: string[]) => {
+      const uid = userRef.current?.emailVerified ? userRef.current.uid : null;
+      if (!uid) return;
+      try {
+        await saveSharedExtraMembers(uid, budgetRef.current, emails);
+        setExtraMemberEmails(emails);
+        notify('已更新共用帳本成員名單');
+      } catch (err) {
+        handleCloudError(err);
+      }
+    },
+    [handleCloudError, notify]
+  );
 
   const handleRefreshRates = useCallback(async () => {
     setFxRefreshing(true);
@@ -536,10 +631,16 @@ export default function App() {
         return [...next].sort((a, b) => b.day - a.day || b.createdAtMs - a.createdAtMs);
       });
       const uid = userRef.current?.emailVerified ? userRef.current.uid : null;
+      const email = userRef.current?.email ?? '';
       if (uid) {
         try {
-          if (isEdit) await updateExpense(uid, item);
-          else await createExpense(uid, item);
+          if (isSharedMemberRef.current) {
+            if (isEdit) await updateSharedExpense(uid, email, item);
+            else await createSharedExpense(uid, email, item);
+          } else {
+            if (isEdit) await updateExpense(uid, item);
+            else await createExpense(uid, item);
+          }
         } catch (err) {
           handleCloudError(err);
         }
@@ -555,7 +656,8 @@ export default function App() {
       const uid = userRef.current?.emailVerified ? userRef.current.uid : null;
       if (uid) {
         try {
-          await deleteExpense(uid, id);
+          if (isSharedMemberRef.current) await deleteSharedExpense(id);
+          else await deleteExpense(uid, id);
         } catch (err) {
           handleCloudError(err);
         }
@@ -569,9 +671,19 @@ export default function App() {
     async (nextBudget: number) => {
       setBudgetTwd(nextBudget);
       const uid = userRef.current?.emailVerified ? userRef.current.uid : null;
+      const email = userRef.current?.email ?? '';
       if (uid) {
         try {
-          await saveTripBudget(uid, nextBudget);
+          if (isSharedMemberRef.current) {
+            await saveSharedBudget(
+              uid,
+              nextBudget,
+              extraEmailsRef.current,
+              isTripOwnerEmailClient(email)
+            );
+          } else {
+            await saveTripBudget(uid, nextBudget);
+          }
         } catch (err) {
           handleCloudError(err);
         }
@@ -1012,11 +1124,13 @@ export default function App() {
       <ExpenseDrawer
         open={expenseOpen}
         currentDay={currentDay}
+        defaultPayer={getDefaultMemberForEmail(user?.email)}
         prefill={expensePrefill}
         expenses={expenses}
         budgetTwd={budgetTwd}
         rates={fxRates}
         isCloudSignedIn={!!user}
+        isSharedLedger={!!user && isSharedMember}
         onClearPrefill={() => setExpensePrefill(null)}
         onSaveExpense={handleSaveExpense}
         onDeleteExpense={handleDeleteExpense}
@@ -1033,11 +1147,14 @@ export default function App() {
         syncStatus={syncStatus}
         signingIn={signingIn}
         merging={merging}
+        isSharedMember={isSharedMember}
+        extraMemberEmails={extraMemberEmails}
         expenseCount={expenses.length}
         lastError={syncError}
         onSignIn={() => void handleSignIn()}
         onSignOut={() => void handleSignOut()}
         onMergeLocal={() => void handleMergeLocalToCloud()}
+        onSaveExtraMembers={handleSaveExtraMembers}
         onOpenExpenses={() => handleOpenExpenses()}
         onClose={() => setAccountOpen(false)}
       />

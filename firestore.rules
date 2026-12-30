@@ -34,6 +34,32 @@ service cloud.firestore {
       return isVerifiedUser() && isValidId(userId) && request.auth.uid == userId;
     }
 
+    function hasVerifiedEmail() {
+      return isVerifiedUser() && request.auth.token.email is string;
+    }
+
+    function isTripOwnerEmail() {
+      return hasVerifiedEmail() && request.auth.token.email.lower() == 'leeweiche20@gmail.com';
+    }
+
+    function isBootstrappedTripMember() {
+      return hasVerifiedEmail() && request.auth.token.email.lower() in [
+        'leeweiche20@gmail.com',
+        'moiestpour@gmail.com',
+        'hailyn.hau@gmail.com'
+      ];
+    }
+
+    function isSharedTripMember(tripId) {
+      return tripId == 'uk-fr-2027' && (
+        isBootstrappedTripMember() || (
+          hasVerifiedEmail()
+          && exists(/databases/$(database)/documents/sharedTrips/uk-fr-2027/meta/settings)
+          && request.auth.token.email.lower() in get(/databases/$(database)/documents/sharedTrips/uk-fr-2027/meta/settings).data.extraMemberEmails
+        )
+      );
+    }
+
     function isBoundedString(val, minLen, maxLen) {
       return val is string && val.size() >= minLen && val.size() <= maxLen;
     }
@@ -93,6 +119,11 @@ service cloud.firestore {
         && data.amountTwd >= 0
         && data.amountTwd <= 500000000
         && data.paymentMethod in ['card', 'cash', 'applepay']
+        && data.paidBy in ['me', 'sharon', 'hailyn', 'arthur']
+        && data.splitBetween is list
+        && data.splitBetween.size() >= 1
+        && data.splitBetween.size() <= 4
+        && data.splitBetween.hasOnly(['me', 'sharon', 'hailyn', 'arthur'])
         && isBoundedString(data.note, 0, 300)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -105,6 +136,51 @@ service cloud.firestore {
         && (data.budgetTwd is int || data.budgetTwd is float)
         && data.budgetTwd >= 0
         && data.budgetTwd <= 10000000
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSharedTripExpense(data, tripId) {
+      return data.tripId == tripId
+        && tripId == 'uk-fr-2027'
+        && isValidId(data.createdByUid)
+        && isBoundedString(data.createdByEmail, 3, 120)
+        && data.day is int
+        && data.day >= 1
+        && data.day <= 15
+        && isBoundedString(data.title, 1, 120)
+        && data.category in ['food', 'transit', 'ticket', 'shopping', 'lodging', 'other']
+        && data.currency in ['GBP', 'EUR', 'TWD']
+        && (data.amount is int || data.amount is float)
+        && data.amount > 0
+        && data.amount <= 10000000
+        && (data.rateToTwd is int || data.rateToTwd is float)
+        && data.rateToTwd > 0
+        && data.rateToTwd <= 500
+        && (data.amountTwd is int || data.amountTwd is float)
+        && data.amountTwd >= 0
+        && data.amountTwd <= 500000000
+        && data.paymentMethod in ['card', 'cash', 'applepay']
+        && data.paidBy in ['me', 'sharon', 'hailyn', 'arthur']
+        && data.splitBetween is list
+        && data.splitBetween.size() >= 1
+        && data.splitBetween.size() <= 4
+        && data.splitBetween.hasOnly(['me', 'sharon', 'hailyn', 'arthur'])
+        && isBoundedString(data.note, 0, 300)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSharedTripSettings(data, tripId) {
+      return data.tripId == tripId
+        && tripId == 'uk-fr-2027'
+        && (data.budgetTwd is int || data.budgetTwd is float)
+        && data.budgetTwd >= 0
+        && data.budgetTwd <= 10000000
+        && data.extraMemberEmails is list
+        && data.extraMemberEmails.size() <= 5
+        && (data.extraMemberEmails.size() == 0 || (data.extraMemberEmails[0] is string && data.extraMemberEmails[0].size() >= 3 && data.extraMemberEmails[0].size() <= 120))
+        && data.updatedByUid == request.auth.uid
+        && isValidId(data.updatedByUid)
         && data.updatedAt is timestamp;
     }
 
@@ -174,8 +250,8 @@ service cloud.firestore {
         allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
         allow create: if isOwner(userId)
           && isValidId(expenseId)
-          && incoming().keys().hasAll(['ownerId', 'day', 'title', 'category', 'currency', 'amount', 'rateToTwd', 'amountTwd', 'paymentMethod', 'note', 'createdAt', 'updatedAt'])
-          && incoming().keys().hasOnly(['ownerId', 'day', 'title', 'category', 'currency', 'amount', 'rateToTwd', 'amountTwd', 'paymentMethod', 'note', 'createdAt', 'updatedAt'])
+          && incoming().keys().hasAll(['ownerId', 'day', 'title', 'category', 'currency', 'amount', 'rateToTwd', 'amountTwd', 'paymentMethod', 'paidBy', 'splitBetween', 'note', 'createdAt', 'updatedAt'])
+          && incoming().keys().hasOnly(['ownerId', 'day', 'title', 'category', 'currency', 'amount', 'rateToTwd', 'amountTwd', 'paymentMethod', 'paidBy', 'splitBetween', 'note', 'createdAt', 'updatedAt'])
           && isValidTripExpense(incoming(), userId)
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time;
@@ -186,7 +262,7 @@ service cloud.firestore {
           && incoming().ownerId == existing().ownerId
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly(['day', 'title', 'category', 'currency', 'amount', 'rateToTwd', 'amountTwd', 'paymentMethod', 'note', 'updatedAt']);
+          && incoming().diff(existing()).affectedKeys().hasOnly(['day', 'title', 'category', 'currency', 'amount', 'rateToTwd', 'amountTwd', 'paymentMethod', 'paidBy', 'splitBetween', 'note', 'updatedAt']);
         allow delete: if isOwner(userId) && isValidId(expenseId) && existing().ownerId == request.auth.uid;
       }
 
@@ -207,6 +283,57 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly(['budgetTwd', 'updatedAt']);
         allow delete: if isOwner(userId) && metaId == 'settings' && existing().ownerId == request.auth.uid;
+      }
+    }
+
+    // ---------- Allowlisted 4-Member Shared Trip Ledger ----------
+    match /sharedTrips/{tripId} {
+      match /expenses/{expenseId} {
+        allow get: if isValidId(expenseId) && isSharedTripMember(tripId) && existing().tripId == tripId;
+        allow list: if isSharedTripMember(tripId) && existing().tripId == tripId;
+        allow create: if isValidId(expenseId)
+          && isSharedTripMember(tripId)
+          && incoming().keys().hasAll(['tripId', 'createdByUid', 'createdByEmail', 'day', 'title', 'category', 'currency', 'amount', 'rateToTwd', 'amountTwd', 'paymentMethod', 'paidBy', 'splitBetween', 'note', 'createdAt', 'updatedAt'])
+          && incoming().keys().hasOnly(['tripId', 'createdByUid', 'createdByEmail', 'day', 'title', 'category', 'currency', 'amount', 'rateToTwd', 'amountTwd', 'paymentMethod', 'paidBy', 'splitBetween', 'note', 'createdAt', 'updatedAt'])
+          && isValidSharedTripExpense(incoming(), tripId)
+          && incoming().createdByUid == request.auth.uid
+          && incoming().createdByEmail == request.auth.token.email.lower()
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(expenseId)
+          && isSharedTripMember(tripId)
+          && isValidSharedTripExpense(incoming(), tripId)
+          && existing().tripId == tripId
+          && incoming().tripId == existing().tripId
+          && incoming().createdByUid == existing().createdByUid
+          && incoming().createdByEmail == existing().createdByEmail
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['day', 'title', 'category', 'currency', 'amount', 'rateToTwd', 'amountTwd', 'paymentMethod', 'paidBy', 'splitBetween', 'note', 'updatedAt']);
+        allow delete: if isValidId(expenseId) && isSharedTripMember(tripId) && existing().tripId == tripId;
+      }
+
+      match /meta/{metaId} {
+        allow get: if metaId == 'settings' && isSharedTripMember(tripId) && (resource == null || existing().tripId == tripId);
+        allow list: if false;
+        allow create: if metaId == 'settings'
+          && isSharedTripMember(tripId)
+          && incoming().keys().hasAll(['tripId', 'budgetTwd', 'extraMemberEmails', 'updatedByUid', 'updatedAt'])
+          && incoming().keys().hasOnly(['tripId', 'budgetTwd', 'extraMemberEmails', 'updatedByUid', 'updatedAt'])
+          && isValidSharedTripSettings(incoming(), tripId)
+          && (isTripOwnerEmail() || incoming().extraMemberEmails.size() == 0)
+          && incoming().updatedAt == request.time;
+        allow update: if metaId == 'settings'
+          && isSharedTripMember(tripId)
+          && isValidSharedTripSettings(incoming(), tripId)
+          && existing().tripId == tripId
+          && incoming().tripId == existing().tripId
+          && incoming().updatedAt == request.time
+          && (
+            (isTripOwnerEmail() && incoming().diff(existing()).affectedKeys().hasOnly(['budgetTwd', 'extraMemberEmails', 'updatedByUid', 'updatedAt'])) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['budgetTwd', 'updatedByUid', 'updatedAt'])
+          );
+        allow delete: if false;
       }
     }
   }
