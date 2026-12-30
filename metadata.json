@@ -1,0 +1,6 @@
+{
+  "name": "2027 英國・法國 15 天 14 夜行程",
+  "description": "倫敦與巴黎 15 天 14 夜雙城旅遊互動行程手冊，整合雙欄連動路線地圖、搶票倒數、96 小時通行證視覺條、口袋美食收藏與實戰備忘。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
