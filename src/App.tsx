@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CalendarClock,
   Compass,
@@ -14,14 +14,79 @@ import {
   type PocketCategory,
   type ReservationMemo,
 } from './data/itineraryData';
+import { getTripDayNumber } from './utils/tripTime';
 import { OverviewTab } from './components/OverviewTab';
 import { DailyTab } from './components/DailyTab';
 import { PrepTab } from './components/PrepTab';
 import { PocketTab } from './components/PocketTab';
 import { GuideTab } from './components/GuideTab';
 import { SearchModal } from './components/SearchModal';
+import { PWAInstallButton } from './components/PWAInstallButton';
+import { OfflineBanner } from './components/OfflineBanner';
 
 type TabKey = 'overview' | 'daily' | 'prep' | 'pocket' | 'guide';
+
+const VALID_TABS: TabKey[] = ['overview', 'daily', 'prep', 'pocket', 'guide'];
+const VALID_POCKET_CATS: (PocketCategory | 'all')[] = [
+  'all',
+  'attr',
+  'uk-rest',
+  'uk-cafe',
+  'fr-rest',
+  'fr-cafe',
+  'fr-bakery',
+];
+
+interface ParsedRoute {
+  tab: TabKey;
+  day: number;
+  pocketCat: PocketCategory | 'all';
+  hadExplicitHash: boolean;
+}
+
+function parseHashRoute(hash: string, todayDay: number | null): ParsedRoute {
+  const cleaned = hash.replace(/^#\/?/, '').trim();
+  if (!cleaned) {
+    if (todayDay !== null) {
+      return { tab: 'daily', day: todayDay, pocketCat: 'all', hadExplicitHash: false };
+    }
+    return { tab: 'overview', day: 1, pocketCat: 'all', hadExplicitHash: false };
+  }
+
+  const [rawTab, rawParam] = cleaned.split('/');
+  const tabKey = rawTab?.toLowerCase() as TabKey;
+
+  if (!VALID_TABS.includes(tabKey)) {
+    return { tab: 'overview', day: todayDay ?? 1, pocketCat: 'all', hadExplicitHash: false };
+  }
+
+  if (tabKey === 'daily') {
+    const parsedDay = Number.parseInt(rawParam ?? '', 10);
+    const validDay =
+      Number.isInteger(parsedDay) && parsedDay >= 1 && parsedDay <= 15
+        ? parsedDay
+        : todayDay ?? 1;
+    return { tab: 'daily', day: validDay, pocketCat: 'all', hadExplicitHash: true };
+  }
+
+  if (tabKey === 'pocket') {
+    const cat = (rawParam ?? 'all') as PocketCategory | 'all';
+    const validCat = VALID_POCKET_CATS.includes(cat) ? cat : 'all';
+    return { tab: 'pocket', day: todayDay ?? 1, pocketCat: validCat, hadExplicitHash: true };
+  }
+
+  return { tab: tabKey, day: todayDay ?? 1, pocketCat: 'all', hadExplicitHash: true };
+}
+
+function buildHashRoute(
+  tab: TabKey,
+  day: number,
+  pocketCat: PocketCategory | 'all'
+): string {
+  if (tab === 'daily') return `#daily/${day}`;
+  if (tab === 'pocket') return pocketCat === 'all' ? '#pocket' : `#pocket/${pocketCat}`;
+  return `#${tab}`;
+}
 
 const NAV_ITEMS: { key: TabKey; label: string; shortLabel: string; icon: typeof LayoutGrid }[] = [
   { key: 'overview', label: '總覽', shortLabel: '總覽', icon: LayoutGrid },
@@ -58,10 +123,24 @@ function writeStorage<T>(key: string, value: T): void {
 }
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<TabKey>('overview');
-  const [currentDay, setCurrentDay] = useState<number>(1);
+  const initialRef = useRef<ParsedRoute | null>(null);
+  if (initialRef.current === null) {
+    const initialToday = getTripDayNumber();
+    initialRef.current = parseHashRoute(
+      typeof window !== 'undefined' ? window.location.hash : '',
+      initialToday
+    );
+  }
+
+  const [now, setNow] = useState<Date>(() => new Date());
+  const todayTripDay = useMemo(() => getTripDayNumber(now), [now]);
+
+  const [activeTab, setActiveTab] = useState<TabKey>(initialRef.current.tab);
+  const [currentDay, setCurrentDay] = useState<number>(initialRef.current.day);
   const [focusEventIndex, setFocusEventIndex] = useState<number | null>(null);
-  const [pocketCategory, setPocketCategory] = useState<PocketCategory | 'all'>('all');
+  const [pocketCategory, setPocketCategory] = useState<PocketCategory | 'all'>(
+    initialRef.current.pocketCat
+  );
   const [pocketHighlight, setPocketHighlight] = useState<string | null>(null);
   const [searchOpen, setSearchOpen] = useState<boolean>(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -87,6 +166,52 @@ export default function App() {
   useEffect(() => writeStorage(LS_KEYS.visited, visitedStops), [visitedStops]);
   useEffect(() => writeStorage(LS_KEYS.favorites, favoritePocketIds), [favoritePocketIds]);
   useEffect(() => writeStorage(LS_KEYS.memos, memos), [memos]);
+
+  // Periodically refresh local clock & re-check date on window focus
+  useEffect(() => {
+    const syncClock = () => setNow(new Date());
+    const timer = window.setInterval(syncClock, 60000);
+    window.addEventListener('focus', syncClock);
+    document.addEventListener('visibilitychange', syncClock);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', syncClock);
+      document.removeEventListener('visibilitychange', syncClock);
+    };
+  }, []);
+
+  // Replace initial URL hash when auto-opening today's itinerary (no explicit hash)
+  useEffect(() => {
+    const init = initialRef.current;
+    if (init && !init.hadExplicitHash && init.tab === 'daily') {
+      const targetHash = buildHashRoute('daily', init.day, 'all');
+      if (window.location.hash !== targetHash) {
+        window.history.replaceState(null, '', targetHash);
+      }
+    }
+  }, []);
+
+  const pushHash = useCallback((nextHash: string) => {
+    if (window.location.hash !== nextHash) {
+      window.location.hash = nextHash;
+    }
+  }, []);
+
+  // Listen to browser Back / Forward and direct hash changes
+  useEffect(() => {
+    const onHashChange = () => {
+      const parsed = parseHashRoute(window.location.hash, getTripDayNumber());
+      setActiveTab(parsed.tab);
+      if (parsed.tab === 'daily') {
+        setCurrentDay(parsed.day);
+      } else if (parsed.tab === 'pocket') {
+        setPocketCategory(parsed.pocketCat);
+        setPocketHighlight(null);
+      }
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
 
   const notify = useCallback((msg: string) => {
     setToast(msg);
@@ -116,24 +241,44 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, [searchOpen]);
 
-  const switchTab = useCallback((tab: TabKey) => {
-    setActiveTab(tab);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, []);
+  const switchTab = useCallback(
+    (tab: TabKey) => {
+      setActiveTab(tab);
+      pushHash(buildHashRoute(tab, currentDay, pocketCategory));
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [currentDay, pocketCategory, pushHash]
+  );
 
-  const handleOpenDay = useCallback((day: number, eventIdx?: number) => {
-    setCurrentDay(day);
-    setFocusEventIndex(typeof eventIdx === 'number' ? eventIdx : null);
-    setActiveTab('daily');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, []);
+  const handleSelectDay = useCallback(
+    (day: number) => {
+      setCurrentDay(day);
+      pushHash(buildHashRoute('daily', day, pocketCategory));
+    },
+    [pocketCategory, pushHash]
+  );
 
-  const handleOpenPocket = useCallback((cat: PocketCategory | 'all', highlightName?: string) => {
-    setPocketCategory(cat);
-    setPocketHighlight(highlightName ?? null);
-    setActiveTab('pocket');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, []);
+  const handleOpenDay = useCallback(
+    (day: number, eventIdx?: number) => {
+      setCurrentDay(day);
+      setFocusEventIndex(typeof eventIdx === 'number' ? eventIdx : null);
+      setActiveTab('daily');
+      pushHash(buildHashRoute('daily', day, pocketCategory));
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [pocketCategory, pushHash]
+  );
+
+  const handleOpenPocket = useCallback(
+    (cat: PocketCategory | 'all', highlightName?: string) => {
+      setPocketCategory(cat);
+      setPocketHighlight(highlightName ?? null);
+      setActiveTab('pocket');
+      pushHash(buildHashRoute('pocket', currentDay, cat));
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [currentDay, pushHash]
+  );
 
   const handleToggleVisited = useCallback((stopKey: string) => {
     setVisitedStops((prev) => ({ ...prev, [stopKey]: !prev[stopKey] }));
@@ -185,7 +330,7 @@ export default function App() {
     <div className="min-h-screen bg-paper text-ink pb-20 md:pb-8">
       {/* Strict 3-Zone Sticky Top Bar */}
       <header className="sticky top-0 z-40 border-b border-rule bg-paper/92 backdrop-blur-md">
-        <div className="mx-auto flex h-14 max-w-[1220px] items-center justify-between gap-8 px-4 md:px-6">
+        <div className="mx-auto flex h-14 max-w-[1220px] items-center justify-between gap-4 px-4 md:gap-8 md:px-6">
           {/* Zone 1: Single-element brand wordmark */}
           <button
             type="button"
@@ -220,16 +365,19 @@ export default function App() {
             })}
           </nav>
 
-          {/* Zone 3: 1 primary search action */}
-          <button
-            type="button"
-            onClick={() => setSearchOpen(true)}
-            className="inline-flex min-h-[36px] items-center gap-2 rounded-lg border border-rule bg-surface px-3.5 py-1.5 text-xs font-medium text-ink-secondary transition-colors hover:border-brass hover:text-ink whitespace-nowrap shrink-0"
-          >
-            <Search className="h-3.5 w-3.5" />
-            <span>搜尋</span>
-            <kbd className="hidden sm:inline font-data text-[10px] text-ink-muted">⌘K</kbd>
-          </button>
+          {/* Zone 3: PWA Install + Search */}
+          <div className="flex items-center gap-2 shrink-0">
+            <PWAInstallButton />
+            <button
+              type="button"
+              onClick={() => setSearchOpen(true)}
+              className="inline-flex min-h-[36px] items-center gap-2 rounded-lg border border-rule bg-surface px-3.5 py-1.5 text-xs font-medium text-ink-secondary transition-colors hover:border-brass hover:text-ink whitespace-nowrap shrink-0"
+            >
+              <Search className="h-3.5 w-3.5" />
+              <span>搜尋</span>
+              <kbd className="hidden sm:inline font-data text-[10px] text-ink-muted">⌘K</kbd>
+            </button>
+          </div>
         </div>
       </header>
 
@@ -237,6 +385,7 @@ export default function App() {
       <main className="mx-auto max-w-[1220px] px-4 py-6 md:px-6 md:py-8">
         {activeTab === 'overview' && (
           <OverviewTab
+            todayTripDay={todayTripDay}
             onOpenDay={(d) => handleOpenDay(d)}
             onOpenPrep={() => switchTab('prep')}
             visitedStops={visitedStops}
@@ -246,7 +395,9 @@ export default function App() {
         {activeTab === 'daily' && (
           <DailyTab
             currentDay={currentDay}
-            onSelectDay={setCurrentDay}
+            todayTripDay={todayTripDay}
+            now={now}
+            onSelectDay={handleSelectDay}
             focusEventIndex={focusEventIndex}
             onClearFocusEvent={() => setFocusEventIndex(null)}
             visitedStops={visitedStops}
@@ -278,6 +429,7 @@ export default function App() {
             onCategoryChange={(cat) => {
               setPocketCategory(cat);
               setPocketHighlight(null);
+              pushHash(buildHashRoute('pocket', currentDay, cat));
             }}
             favoriteIds={favoritePocketIds}
             onToggleFavorite={handleToggleFavorite}
@@ -337,6 +489,9 @@ export default function App() {
         onSelectPocket={handleOpenPocket}
         onSelectPrep={() => switchTab('prep')}
       />
+
+      {/* Offline Indicator Banner */}
+      <OfflineBanner />
 
       {/* Lightweight Feedback Toast */}
       {toast && (

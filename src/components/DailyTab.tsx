@@ -18,11 +18,14 @@ import {
 import { itineraryData, pocketData, type PocketCategory } from '../data/itineraryData';
 import { findSpotGuide, type SpotGuide } from '../data/spotGuides';
 import { estimateStopLeg, type DistanceEstimate } from '../utils/distance';
+import { getTodayStopStatuses } from '../utils/tripTime';
 import { LeafletMap, type MapPin as LeafletPin } from './LeafletMap';
 import { SpotGuideDrawer } from './SpotGuideDrawer';
 
 interface DailyTabProps {
   currentDay: number;
+  todayTripDay: number | null;
+  now: Date;
   onSelectDay: (day: number) => void;
   focusEventIndex?: number | null;
   onClearFocusEvent: () => void;
@@ -50,6 +53,8 @@ function buildSingleStopUrl(lat: number, lng: number): string {
 
 export function DailyTab({
   currentDay,
+  todayTripDay,
+  now,
   onSelectDay,
   focusEventIndex,
   onClearFocusEvent,
@@ -68,11 +73,25 @@ export function DailyTab({
 
   const railRef = useRef<HTMLDivElement | null>(null);
   const eventRefs = useRef<Record<number, HTMLDivElement | null>>({});
+  const lastAutoFocusRef = useRef<string | null>(null);
 
   const day = useMemo(
     () => itineraryData.find((d) => d.day === currentDay) ?? itineraryData[0],
     [currentDay]
   );
+
+  const isViewingToday = todayTripDay !== null && day.day === todayTripDay;
+
+  const liveSchedule = useMemo(() => {
+    if (!isViewingToday) {
+      return {
+        statusByIdx: new Map<number, 'done' | 'active' | 'next'>(),
+        focusIdx: null as number | null,
+        focusKind: null as 'active' | 'next' | null,
+      };
+    }
+    return getTodayStopStatuses(day.events, now);
+  }, [day.events, isViewingToday, now]);
 
   const mapPins = useMemo<LeafletPin[]>(() => {
     let order = 0;
@@ -144,6 +163,7 @@ export function DailyTab({
     setNearbyOpen(false);
     setActiveGuide(null);
     setMapResetSignal((s) => s + 1);
+    lastAutoFocusRef.current = null;
 
     const activeBtn = railRef.current?.querySelector(
       `[data-day-btn="${currentDay}"]`
@@ -154,12 +174,34 @@ export function DailyTab({
   useEffect(() => {
     if (typeof focusEventIndex === 'number') {
       setActiveEventIdx(focusEventIndex);
+      lastAutoFocusRef.current = `explicit-${currentDay}-${focusEventIndex}`;
       setTimeout(() => {
         eventRefs.current[focusEventIndex]?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       }, 100);
       onClearFocusEvent();
     }
-  }, [focusEventIndex, onClearFocusEvent]);
+  }, [focusEventIndex, currentDay, onClearFocusEvent]);
+
+  // Auto-expand and scroll to active/next stop when viewing today's itinerary
+  useEffect(() => {
+    if (!isViewingToday || typeof focusEventIndex === 'number') return;
+    if (liveSchedule.focusIdx === null) return;
+
+    const autoKey = `today-${day.day}-${liveSchedule.focusIdx}-${liveSchedule.focusKind}`;
+    if (lastAutoFocusRef.current === autoKey) return;
+    if (lastAutoFocusRef.current?.startsWith(`explicit-${day.day}-`)) return;
+
+    lastAutoFocusRef.current = autoKey;
+    setActiveEventIdx(liveSchedule.focusIdx);
+
+    const t = window.setTimeout(() => {
+      eventRefs.current[liveSchedule.focusIdx!]?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'center',
+      });
+    }, 180);
+    return () => window.clearTimeout(t);
+  }, [isViewingToday, day.day, focusEventIndex, liveSchedule.focusIdx, liveSchedule.focusKind]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -213,22 +255,35 @@ export function DailyTab({
         <div ref={railRef} className="flex items-center gap-1 overflow-x-auto no-scrollbar">
           {itineraryData.map((d) => {
             const isSelected = d.day === currentDay;
+            const isToday = d.day === todayTripDay;
             return (
               <button
                 key={d.day}
                 type="button"
                 data-day-btn={d.day}
+                aria-label={isToday ? `Day ${d.day}（今日）` : `Day ${d.day}`}
                 onClick={() => onSelectDay(d.day)}
                 className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-2 font-data text-xs transition-colors whitespace-nowrap tabular-nums ${
                   isSelected
                     ? 'bg-ink font-semibold text-white'
+                    : isToday
+                    ? 'bg-brass-soft font-semibold text-brass hover:bg-brass/20'
                     : 'text-ink-secondary hover:bg-surface-muted hover:text-ink'
                 }`}
               >
-                <span className={isSelected ? 'text-[#e8d5b2]' : 'text-ink-muted'}>
+                <span className={isSelected ? 'text-[#e8d5b2]' : isToday ? 'text-brass' : 'text-ink-muted'}>
                   D{d.day}
                 </span>
                 <span>{d.date.split('（')[0]}</span>
+                {isToday && (
+                  <span
+                    className={`font-sans text-[10px] font-semibold ${
+                      isSelected ? 'text-[#e8d5b2]' : 'text-brass'
+                    }`}
+                  >
+                    今日
+                  </span>
+                )}
               </button>
             );
           })}
@@ -246,6 +301,12 @@ export function DailyTab({
             <span className="font-data tabular-nums">
               Day {day.day} · {day.date}
             </span>
+            {isViewingToday && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="font-semibold text-brass">今日</span>
+              </>
+            )}
             <span aria-hidden="true">·</span>
             <span>{day.paceLabel}</span>
             {completedCount > 0 && (
@@ -262,15 +323,26 @@ export function DailyTab({
           </h1>
         </div>
 
-        <a
-          href={fullRouteUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 self-start rounded-lg border border-brass bg-brass-soft px-3.5 py-1.5 text-xs font-semibold text-brass transition-colors hover:bg-brass hover:text-white whitespace-nowrap no-print sm:self-auto"
-        >
-          整日路線導航
-          <ExternalLink className="h-3.5 w-3.5" />
-        </a>
+        <div className="flex flex-wrap items-center gap-2 shrink-0 self-start sm:self-auto no-print">
+          {todayTripDay !== null && currentDay !== todayTripDay && (
+            <button
+              type="button"
+              onClick={() => onSelectDay(todayTripDay)}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-rule bg-surface px-3.5 py-1.5 text-xs font-semibold text-ink-secondary transition-colors hover:border-brass hover:text-brass whitespace-nowrap"
+            >
+              回到今日 (D{todayTripDay})
+            </button>
+          )}
+          <a
+            href={fullRouteUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-lg border border-brass bg-brass-soft px-3.5 py-1.5 text-xs font-semibold text-brass transition-colors hover:bg-brass hover:text-white whitespace-nowrap"
+          >
+            整日路線導航
+            <ExternalLink className="h-3.5 w-3.5" />
+          </a>
+        </div>
       </div>
 
       {/* Mobile View Switcher */}
@@ -308,6 +380,8 @@ export function DailyTab({
               const isExpanded = activeEventIdx === idx;
               const leg = legBeforeEvent.get(idx);
               const spotGuide = findSpotGuide(ev.title);
+              const liveStatus = liveSchedule.statusByIdx.get(idx);
+              const isLiveFocus = liveStatus === 'active' || liveStatus === 'next';
 
               return (
                 <div
@@ -347,11 +421,15 @@ export function DailyTab({
 
                   {/* Stop Card: Compact by default, Expandable on click */}
                   <div
-                    className={`rounded-xl border bg-surface transition-all duration-150 print-card ${
-                      isExpanded
-                        ? 'border-brass shadow-xs'
-                        : 'border-rule hover:border-brass/60'
-                    } ${isVisited ? 'opacity-60' : ''}`}
+                    className={`rounded-xl border transition-all duration-150 print-card ${
+                      liveStatus === 'active'
+                        ? 'border-brass bg-brass-soft/30 ring-1 ring-brass/35 shadow-xs'
+                        : liveStatus === 'next'
+                        ? 'border-london bg-london-soft/30 ring-1 ring-london/30 shadow-xs'
+                        : isExpanded
+                        ? 'border-brass bg-surface shadow-xs'
+                        : 'border-rule bg-surface hover:border-brass/60'
+                    } ${isVisited ? 'opacity-60' : liveStatus === 'done' && !isExpanded ? 'opacity-70' : ''}`}
                   >
                     <button
                       type="button"
@@ -362,7 +440,13 @@ export function DailyTab({
                       <span
                         aria-hidden="true"
                         className={`mt-2 h-2 w-2 shrink-0 rounded-full ${
-                          isVisited ? 'bg-forest' : subtleAccentDot(ev.type)
+                          liveStatus === 'active'
+                            ? 'bg-brass animate-pulse'
+                            : liveStatus === 'next'
+                            ? 'bg-london'
+                            : isVisited
+                            ? 'bg-forest'
+                            : subtleAccentDot(ev.type)
                         }`}
                       />
 
@@ -372,13 +456,22 @@ export function DailyTab({
                             {ev.time}
                           </span>
                           <div className="flex items-center gap-2 shrink-0">
+                            {isLiveFocus && (
+                              <span
+                                className={`text-[11px] font-semibold ${
+                                  liveStatus === 'active' ? 'text-brass' : 'text-london'
+                                }`}
+                              >
+                                {liveStatus === 'active' ? '進行中' : '下一站'}
+                              </span>
+                            )}
                             {isVisited && (
                               <span className="text-[11px] font-medium text-forest">已走</span>
                             )}
                             {hasCoords && pinOrder && (
                               <span
                                 className={`inline-flex h-5 min-w-[20px] items-center justify-center rounded-full px-1.5 font-data text-[10.5px] font-semibold text-white ${
-                                  isExpanded ? 'bg-brass' : 'bg-ink/85'
+                                  isExpanded || isLiveFocus ? 'bg-brass' : 'bg-ink/85'
                                 }`}
                               >
                                 {pinOrder}

@@ -4,6 +4,7 @@ import { itineraryData, TRIP_START_ISO } from '../data/itineraryData';
 import heroImage from '../assets/images/hero_london_paris_1798615204180.jpg';
 
 interface OverviewTabProps {
+  todayTripDay: number | null;
   onOpenDay: (day: number) => void;
   onOpenPrep: () => void;
   visitedStops: Record<string, boolean>;
@@ -29,7 +30,12 @@ function getDaysUntil(isoDate: string): number {
   return Math.ceil((targetUtc - todayUtc) / 86400000);
 }
 
-export function OverviewTab({ onOpenDay, onOpenPrep, visitedStops }: OverviewTabProps) {
+export function OverviewTab({
+  todayTripDay,
+  onOpenDay,
+  onOpenPrep,
+  visitedStops,
+}: OverviewTabProps) {
   const [filter, setFilter] = useState<OverviewFilter>('all');
 
   const daysUntilTrip = useMemo(() => getDaysUntil(TRIP_START_ISO), []);
@@ -83,10 +89,10 @@ export function OverviewTab({ onOpenDay, onOpenPrep, visitedStops }: OverviewTab
             <div className="flex flex-wrap items-center gap-2.5 shrink-0">
               <button
                 type="button"
-                onClick={() => onOpenDay(1)}
+                onClick={() => onOpenDay(todayTripDay ?? 1)}
                 className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-[#c59b5f] px-5 py-2 text-sm font-semibold text-[#11161f] transition-colors hover:bg-[#d4ae76] whitespace-nowrap"
               >
-                打開每日地圖
+                {todayTripDay !== null ? `打開今日行程（D${todayTripDay}）` : '打開每日地圖'}
                 <ArrowUpRight className="h-4 w-4" />
               </button>
               <button
@@ -171,37 +177,51 @@ export function OverviewTab({ onOpenDay, onOpenPrep, visitedStops }: OverviewTab
                 else if (d.fatigue >= 80) barColor = 'bg-paris';
                 else if (d.fatigue <= 60 || d.tags.includes('run')) barColor = 'bg-forest';
 
-                const isHighlighted = filter === 'all' || d.tags.includes(filter);
+                const isToday = d.day === todayTripDay;
+                const isHighlighted = filter === 'all' || d.tags.includes(filter) || isToday;
 
                 return (
                   <button
                     key={d.day}
                     type="button"
                     onClick={() => onOpenDay(d.day)}
-                    title={`Day ${d.day} (${d.date})：${d.theme}（負荷 ${d.fatigue}）`}
+                    title={`${isToday ? '【今日】' : ''}Day ${d.day} (${d.date})：${d.theme}（負荷 ${d.fatigue}）`}
                     className={`group flex h-full flex-col items-center justify-end transition-opacity focus-visible:outline-2 focus-visible:outline-brass ${
                       isHighlighted ? 'opacity-100' : 'opacity-20 hover:opacity-65'
                     }`}
                   >
+                    {isToday && (
+                      <span
+                        aria-hidden="true"
+                        className="mb-1 h-1.5 w-1.5 shrink-0 rounded-full bg-brass"
+                      />
+                    )}
                     <span
                       style={{ height: `${Math.max(18, d.fatigue)}%` }}
-                      className={`w-full max-w-[28px] rounded-t-sm ${barColor} transition-transform duration-150 group-hover:scale-y-110 origin-bottom`}
+                      className={`w-full max-w-[28px] rounded-t-sm ${barColor} transition-transform duration-150 group-hover:scale-y-110 origin-bottom ${
+                        isToday ? 'ring-2 ring-brass ring-offset-1 ring-offset-surface' : ''
+                      }`}
                     />
                   </button>
                 );
               })}
             </div>
             <div className="mt-1.5 grid grid-cols-15 gap-1.5 text-center font-data text-[10.5px] text-ink-muted tabular-nums">
-              {itineraryData.map((d) => (
-                <button
-                  key={d.day}
-                  type="button"
-                  onClick={() => onOpenDay(d.day)}
-                  className="hover:text-ink transition-colors"
-                >
-                  {d.date.split('（')[0]}
-                </button>
-              ))}
+              {itineraryData.map((d) => {
+                const isToday = d.day === todayTripDay;
+                return (
+                  <button
+                    key={d.day}
+                    type="button"
+                    onClick={() => onOpenDay(d.day)}
+                    className={`transition-colors ${
+                      isToday ? 'font-bold text-brass' : 'hover:text-ink'
+                    }`}
+                  >
+                    {isToday ? '今日' : d.date.split('（')[0]}
+                  </button>
+                );
+              })}
             </div>
           </div>
         </div>
@@ -257,17 +277,26 @@ export function OverviewTab({ onOpenDay, onOpenPrep, visitedStops }: OverviewTab
               ? 'Pass 適用'
               : d.paceLabel;
 
+            const isToday = d.day === todayTripDay;
+
             return (
               <button
                 key={d.day}
                 type="button"
                 onClick={() => onOpenDay(d.day)}
-                className="group flex h-full flex-col justify-between rounded-xl border border-rule bg-surface px-5 py-4 text-left transition-all duration-150 hover:border-brass focus-visible:outline-2 focus-visible:outline-brass print-card"
+                className={`group flex h-full flex-col justify-between rounded-xl border px-5 py-4 text-left transition-all duration-150 hover:border-brass focus-visible:outline-2 focus-visible:outline-brass print-card ${
+                  isToday
+                    ? 'border-brass bg-brass-soft/35 ring-1 ring-brass/35'
+                    : 'border-rule bg-surface'
+                }`}
               >
                 <div>
                   <div className="flex items-center justify-between gap-2 text-xs">
                     <span className="font-data font-medium text-brass tabular-nums">
                       D{String(d.day).padStart(2, '0')} · {d.date}
+                      {isToday && (
+                        <span className="ml-2 font-sans font-semibold text-brass">· 今日</span>
+                      )}
                     </span>
                     <span className={`font-medium ${cityColor}`}>
                       {d.city === 'uk' ? '倫敦' : '巴黎'}
