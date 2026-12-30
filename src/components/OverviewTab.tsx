@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { ArrowUpRight, CalendarClock } from 'lucide-react';
 import { itineraryData, TRIP_START_ISO } from '../data/itineraryData';
+import heroImage from '../assets/images/hero_london_paris_1798615204180.jpg';
 
 interface OverviewTabProps {
   onOpenDay: (day: number) => void;
@@ -52,7 +53,7 @@ export function OverviewTab({ onOpenDay, onOpenPrep, visitedStops }: OverviewTab
       {/* Editorial Hero Banner */}
       <section className="relative overflow-hidden rounded-2xl bg-[#111926] text-white">
         <img
-          src="/src/assets/images/hero_london_paris_1798615204180.jpg"
+          src={heroImage}
           alt="倫敦與巴黎黃昏河岸石橋風景"
           referrerPolicy="no-referrer"
           className="absolute inset-0 h-full w-full object-cover object-center opacity-70"

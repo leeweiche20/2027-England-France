@@ -6,6 +6,8 @@ import {
   planningPrinciples,
 } from '../data/itineraryData';
 import { LeafletMap } from './LeafletMap';
+import londonRunImg from '../assets/images/london_canal_run_1798615202781.jpg';
+import parisRunImg from '../assets/images/paris_monceau_run_1798615203745.jpg';
 
 type GuideSection = 'transit' | 'running' | 'logic';
 
@@ -150,7 +152,7 @@ export function GuideTab({ initialSection = 'transit', onOpenDay }: GuideTabProp
             <div className="grid grid-cols-1 lg:grid-cols-12 items-stretch">
               <div className="relative min-h-[220px] lg:col-span-5 bg-surface-muted">
                 <img
-                  src="/src/assets/images/london_canal_run_1798615202781.jpg"
+                  src={londonRunImg}
                   alt="倫敦 Regent's Canal 運河晨跑步道"
                   referrerPolicy="no-referrer"
                   className="h-full w-full object-cover"
@@ -237,7 +239,7 @@ export function GuideTab({ initialSection = 'transit', onOpenDay }: GuideTabProp
             <div className="grid grid-cols-1 lg:grid-cols-12 items-stretch">
               <div className="relative min-h-[220px] lg:col-span-5 bg-surface-muted">
                 <img
-                  src="/src/assets/images/paris_monceau_run_1798615203745.jpg"
+                  src={parisRunImg}
                   alt="巴黎 Parc Monceau 清晨樹蔭慢跑道"
                   referrerPolicy="no-referrer"
                   className="h-full w-full object-cover"
