@@ -1,10 +1,12 @@
 import { useMemo, useState } from 'react';
 import { ArrowUpRight, CalendarClock } from 'lucide-react';
 import { itineraryData, TRIP_START_ISO } from '../data/itineraryData';
+import { describeWeatherCode, type WeatherBundle } from '../services/weather';
 import heroImage from '../assets/images/hero_london_paris_1798615204180.jpg';
 
 interface OverviewTabProps {
   todayTripDay: number | null;
+  weather: WeatherBundle | null;
   onOpenDay: (day: number) => void;
   onOpenPrep: () => void;
   visitedStops: Record<string, boolean>;
@@ -32,6 +34,7 @@ function getDaysUntil(isoDate: string): number {
 
 export function OverviewTab({
   todayTripDay,
+  weather,
   onOpenDay,
   onOpenPrep,
   visitedStops,
@@ -147,7 +150,18 @@ export function OverviewTab({
       {/* Compact 15-day Load Forecast Strip */}
       <section className="rounded-xl border border-rule bg-surface px-5 py-4 print-card">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold text-ink">15 日負荷預報</h2>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <h2 className="text-sm font-semibold text-ink">15 日負荷預報</h2>
+            {(weather?.uk || weather?.fr) && (
+              <span className="text-[11.5px] text-ink-muted tabular-nums">
+                {weather.uk &&
+                  `倫敦即時 ${weather.uk.currentTempC}°C ${describeWeatherCode(weather.uk.currentCode).label}`}
+                {weather.uk && weather.fr ? ' · ' : ''}
+                {weather.fr &&
+                  `巴黎即時 ${weather.fr.currentTempC}°C ${describeWeatherCode(weather.fr.currentCode).label}`}
+              </span>
+            )}
+          </div>
           <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 text-[11.5px] text-ink-muted">
             <span className="inline-flex items-center gap-1.5">
               <span className="h-2 w-2 rounded-xs bg-forest" />

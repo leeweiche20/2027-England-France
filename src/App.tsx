@@ -22,6 +22,19 @@ import { PocketTab } from './components/PocketTab';
 import { GuideTab } from './components/GuideTab';
 import { SearchModal } from './components/SearchModal';
 import { OfflineBanner } from './components/OfflineBanner';
+import { CurrencyDrawer } from './components/CurrencyDrawer';
+import {
+  loadWeatherBundle,
+  readCachedWeather,
+  type WeatherBundle,
+} from './services/weather';
+import {
+  FALLBACK_RATES,
+  loadExchangeRates,
+  readCachedRates,
+  type ExchangeRates,
+  type ForeignCurrency,
+} from './services/currency';
 
 type TabKey = 'overview' | 'daily' | 'prep' | 'pocket' | 'guide';
 
@@ -143,6 +156,11 @@ export default function App() {
   const [pocketHighlight, setPocketHighlight] = useState<string | null>(null);
   const [searchOpen, setSearchOpen] = useState<boolean>(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [weatherData, setWeatherData] = useState<WeatherBundle | null>(() => readCachedWeather());
+  const [fxRates, setFxRates] = useState<ExchangeRates>(() => readCachedRates() ?? FALLBACK_RATES);
+  const [fxRefreshing, setFxRefreshing] = useState<boolean>(false);
+  const [currencyOpen, setCurrencyOpen] = useState<boolean>(false);
+  const [currencyDefault, setCurrencyDefault] = useState<ForeignCurrency>('GBP');
 
   const [checkedMap, setCheckedMap] = useState<Record<string, boolean>>(() =>
     readStorage(LS_KEYS.checks, readStorage('uk_fr_2027_clean_v16_compact_checklist', {}))
@@ -179,6 +197,40 @@ export default function App() {
     };
   }, []);
 
+  // Load live weather & exchange rates in background (cached offline)
+  useEffect(() => {
+    let active = true;
+    void loadWeatherBundle().then((bundle) => {
+      if (active && bundle) setWeatherData(bundle);
+    });
+    void loadExchangeRates().then((rates) => {
+      if (active) setFxRates(rates);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const notify = useCallback((msg: string) => {
+    setToast(msg);
+  }, []);
+
+  const handleRefreshRates = useCallback(async () => {
+    setFxRefreshing(true);
+    try {
+      const next = await loadExchangeRates(true);
+      setFxRates(next);
+      notify(next.isFallback ? '目前無法連線，保留參考匯率' : `已更新匯率（${next.date}）`);
+    } finally {
+      setFxRefreshing(false);
+    }
+  }, [notify]);
+
+  const handleOpenCurrency = useCallback((preferred?: ForeignCurrency) => {
+    if (preferred) setCurrencyDefault(preferred);
+    setCurrencyOpen(true);
+  }, []);
+
   // Replace initial URL hash when auto-opening today's itinerary (no explicit hash)
   useEffect(() => {
     const init = initialRef.current;
@@ -212,9 +264,7 @@ export default function App() {
     return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
 
-  const notify = useCallback((msg: string) => {
-    setToast(msg);
-  }, []);
+
 
   useEffect(() => {
     if (!toast) return;
@@ -382,6 +432,7 @@ export default function App() {
         {activeTab === 'overview' && (
           <OverviewTab
             todayTripDay={todayTripDay}
+            weather={weatherData}
             onOpenDay={(d) => handleOpenDay(d)}
             onOpenPrep={() => switchTab('prep')}
             visitedStops={visitedStops}
@@ -393,6 +444,7 @@ export default function App() {
             currentDay={currentDay}
             todayTripDay={todayTripDay}
             now={now}
+            weather={weatherData}
             onSelectDay={handleSelectDay}
             focusEventIndex={focusEventIndex}
             onClearFocusEvent={() => setFocusEventIndex(null)}
@@ -430,12 +482,18 @@ export default function App() {
             favoriteIds={favoritePocketIds}
             onToggleFavorite={handleToggleFavorite}
             onOpenDay={(d) => handleOpenDay(d)}
+            onOpenCurrency={handleOpenCurrency}
             onNotify={notify}
             highlightName={pocketHighlight}
           />
         )}
 
-        {activeTab === 'guide' && <GuideTab onOpenDay={(d) => handleOpenDay(d)} />}
+        {activeTab === 'guide' && (
+          <GuideTab
+            onOpenDay={(d) => handleOpenDay(d)}
+            onOpenCurrency={() => handleOpenCurrency(currentDay >= 8 ? 'EUR' : 'GBP')}
+          />
+        )}
       </main>
 
       {/* Quiet Editorial Footer */}
@@ -484,6 +542,16 @@ export default function App() {
         onSelectDay={handleOpenDay}
         onSelectPocket={handleOpenPocket}
         onSelectPrep={() => switchTab('prep')}
+      />
+
+      {/* Live Currency Converter Slide-Over / Bottom Sheet */}
+      <CurrencyDrawer
+        open={currencyOpen}
+        defaultCurrency={currencyDefault}
+        rates={fxRates}
+        refreshing={fxRefreshing}
+        onRefresh={() => void handleRefreshRates()}
+        onClose={() => setCurrencyOpen(false)}
       />
 
       {/* Offline Indicator Banner */}

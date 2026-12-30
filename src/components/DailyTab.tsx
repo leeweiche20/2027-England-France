@@ -5,18 +5,27 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Cloud,
   CloudRain,
   Copy,
   ExternalLink,
   Footprints,
   MapPin,
   RotateCcw,
+  Sun,
+  Sunset,
   TrainFront,
   Utensils,
   UtensilsCrossed,
 } from 'lucide-react';
 import { itineraryData, pocketData, type PocketCategory } from '../data/itineraryData';
 import { findSpotGuide, type SpotGuide } from '../data/spotGuides';
+import {
+  describeWeatherCode,
+  estimateSunsetLocal,
+  SEASONAL_REF,
+  type WeatherBundle,
+} from '../services/weather';
 import { estimateStopLeg, type DistanceEstimate } from '../utils/distance';
 import { getTodayStopStatuses } from '../utils/tripTime';
 import { LeafletMap, type MapPin as LeafletPin } from './LeafletMap';
@@ -26,6 +35,7 @@ interface DailyTabProps {
   currentDay: number;
   todayTripDay: number | null;
   now: Date;
+  weather: WeatherBundle | null;
   onSelectDay: (day: number) => void;
   focusEventIndex?: number | null;
   onClearFocusEvent: () => void;
@@ -55,6 +65,7 @@ export function DailyTab({
   currentDay,
   todayTripDay,
   now,
+  weather,
   onSelectDay,
   focusEventIndex,
   onClearFocusEvent,
@@ -72,6 +83,7 @@ export function DailyTab({
   const [activeGuide, setActiveGuide] = useState<SpotGuide | null>(null);
 
   const railRef = useRef<HTMLDivElement | null>(null);
+  const notesRef = useRef<HTMLDivElement | null>(null);
   const eventRefs = useRef<Record<number, HTMLDivElement | null>>({});
   const lastAutoFocusRef = useRef<string | null>(null);
 
@@ -321,6 +333,79 @@ export function DailyTab({
           <h1 className="mt-1 font-editorial text-2xl font-semibold leading-snug text-ink [text-wrap:balance] md:text-[26px]">
             {day.theme}
           </h1>
+
+          {/* Compact Weather & Sunset Line */}
+          {(() => {
+            const cityWeather = weather?.[day.city] ?? null;
+            const forecast = cityWeather?.daily[day.isoDate] ?? null;
+            const cityName = day.city === 'uk' ? '倫敦' : '巴黎';
+            const sunsetTime = forecast?.sunset || estimateSunsetLocal(day.city, day.isoDate);
+
+            if (forecast) {
+              const desc = describeWeatherCode(forecast.weatherCode);
+              const showRainHint = forecast.precipProb >= 50 && !!day.rain;
+              return (
+                <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-ink-secondary tabular-nums">
+                  <span className="inline-flex items-center gap-1 font-medium text-ink">
+                    {desc.kind === 'rain' || desc.kind === 'storm' ? (
+                      <CloudRain className="h-3.5 w-3.5 text-london" />
+                    ) : desc.kind === 'sun' ? (
+                      <Sun className="h-3.5 w-3.5 text-brass" />
+                    ) : (
+                      <Cloud className="h-3.5 w-3.5 text-ink-muted" />
+                    )}
+                    {cityName}預報 · {desc.label} {forecast.minC}–{forecast.maxC}°C
+                  </span>
+                  <span aria-hidden="true" className="text-ink-muted">·</span>
+                  <span className={showRainHint ? 'font-semibold text-london' : ''}>
+                    降雨 {forecast.precipProb}%
+                  </span>
+                  <span aria-hidden="true" className="text-ink-muted">·</span>
+                  <span className="inline-flex items-center gap-1">
+                    <Sunset className="h-3.5 w-3.5 text-brass" />
+                    日落 {sunsetTime}
+                  </span>
+                  {showRainHint && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNotesOpen(true);
+                        setTimeout(() => {
+                          notesRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                        }, 60);
+                      }}
+                      className="font-semibold text-london underline underline-offset-2 hover:text-brass"
+                    >
+                      看雨備
+                    </button>
+                  )}
+                </div>
+              );
+            }
+
+            const seasonal = SEASONAL_REF[day.city];
+            return (
+              <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-ink-muted tabular-nums">
+                <span>
+                  同季參考 {seasonal.range}（{seasonal.note}）
+                </span>
+                <span aria-hidden="true">·</span>
+                <span className="inline-flex items-center gap-1 text-ink-secondary">
+                  <Sunset className="h-3.5 w-3.5 text-brass" />
+                  預估日落 {sunsetTime}
+                </span>
+                {cityWeather && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span>
+                      目前{cityName} {cityWeather.currentTempC}°C{' '}
+                      {describeWeatherCode(cityWeather.currentCode).label}
+                    </span>
+                  </>
+                )}
+              </div>
+            );
+          })()}
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0 self-start sm:self-auto no-print">
@@ -583,7 +668,10 @@ export function DailyTab({
           </div>
 
           {/* Collapsible Notes & Rain Backup Drawer */}
-          <div className="mt-5 overflow-hidden rounded-xl border border-rule bg-surface print-card">
+          <div
+            ref={notesRef}
+            className="mt-5 overflow-hidden rounded-xl border border-rule bg-surface print-card"
+          >
             <button
               type="button"
               onClick={() => setNotesOpen((v) => !v)}

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ExternalLink } from 'lucide-react';
+import { Coins, ExternalLink } from 'lucide-react';
 import {
   LONDON_RUN_ROUTE,
   PARIS_RUN_LOOP,
@@ -14,9 +14,14 @@ type GuideSection = 'transit' | 'running' | 'logic';
 interface GuideTabProps {
   initialSection?: GuideSection;
   onOpenDay: (day: number) => void;
+  onOpenCurrency: () => void;
 }
 
-export function GuideTab({ initialSection = 'transit', onOpenDay }: GuideTabProps) {
+export function GuideTab({
+  initialSection = 'transit',
+  onOpenDay,
+  onOpenCurrency,
+}: GuideTabProps) {
   const [section, setSection] = useState<GuideSection>(initialSection);
 
   return (
@@ -29,25 +34,36 @@ export function GuideTab({ initialSection = 'transit', onOpenDay }: GuideTabProp
           </p>
         </div>
 
-        <div className="flex items-center gap-1 rounded-lg bg-surface-muted p-1 self-start shrink-0 no-print">
-          {(
-            [
-              { key: 'transit', label: '住宿與交通' },
-              { key: 'running', label: '5km 慢跑路線' },
-              { key: 'logic', label: '規劃邏輯' },
-            ] as { key: GuideSection; label: string }[]
-          ).map((tab) => (
-            <button
-              key={tab.key}
-              type="button"
-              onClick={() => setSection(tab.key)}
-              className={`rounded-md px-3.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
-                section === tab.key ? 'bg-surface text-ink shadow-xs' : 'text-ink-secondary hover:text-ink'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center gap-2 self-start shrink-0 no-print">
+          <div className="flex items-center gap-1 rounded-lg bg-surface-muted p-1 shrink-0">
+            {(
+              [
+                { key: 'transit', label: '住宿與交通' },
+                { key: 'running', label: '5km 慢跑路線' },
+                { key: 'logic', label: '規劃邏輯' },
+              ] as { key: GuideSection; label: string }[]
+            ).map((tab) => (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={() => setSection(tab.key)}
+                className={`rounded-md px-3.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                  section === tab.key ? 'bg-surface text-ink shadow-xs' : 'text-ink-secondary hover:text-ink'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={onOpenCurrency}
+            className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-rule bg-surface px-3 py-1.5 text-xs font-medium text-ink-secondary transition-colors hover:border-brass hover:text-brass whitespace-nowrap"
+          >
+            <Coins className="h-3.5 w-3.5 text-brass" />
+            匯率換算
+          </button>
         </div>
       </div>
 

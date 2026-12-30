@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
-import { ArrowUpRight, Bookmark } from 'lucide-react';
+import { ArrowUpRight, Bookmark, Coins } from 'lucide-react';
 import { pocketData, type PocketCategory } from '../data/itineraryData';
+import type { ForeignCurrency } from '../services/currency';
 
 interface PocketTabProps {
   selectedCategory: PocketCategory | 'all';
@@ -8,6 +9,7 @@ interface PocketTabProps {
   favoriteIds: Record<string, boolean>;
   onToggleFavorite: (id: string) => void;
   onOpenDay: (day: number) => void;
+  onOpenCurrency: (defaultCurrency: ForeignCurrency) => void;
   onNotify: (msg: string) => void;
   highlightName?: string | null;
 }
@@ -30,6 +32,7 @@ export function PocketTab({
   favoriteIds,
   onToggleFavorite,
   onOpenDay,
+  onOpenCurrency,
   highlightName,
 }: PocketTabProps) {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
@@ -67,28 +70,41 @@ export function PocketTab({
           </p>
         </div>
 
-        <div className="flex items-center gap-1 rounded-lg bg-surface-muted p-1 shrink-0 self-start">
-          {(
-            [
-              { key: 'all', label: '全部' },
-              { key: 'scheduled', label: '已排入' },
-              { key: 'backup', label: '備選' },
-              { key: 'saved', label: `收藏 (${savedCount})` },
-            ] as { key: StatusFilter; label: string }[]
-          ).map((s) => (
-            <button
-              key={s.key}
-              type="button"
-              onClick={() => setStatusFilter(s.key)}
-              className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap tabular-nums ${
-                statusFilter === s.key
-                  ? 'bg-surface text-ink shadow-xs'
-                  : 'text-ink-secondary hover:text-ink'
-              }`}
-            >
-              {s.label}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center gap-2 self-start shrink-0">
+          <div className="flex items-center gap-1 rounded-lg bg-surface-muted p-1 shrink-0">
+            {(
+              [
+                { key: 'all', label: '全部' },
+                { key: 'scheduled', label: '已排入' },
+                { key: 'backup', label: '備選' },
+                { key: 'saved', label: `收藏 (${savedCount})` },
+              ] as { key: StatusFilter; label: string }[]
+            ).map((s) => (
+              <button
+                key={s.key}
+                type="button"
+                onClick={() => setStatusFilter(s.key)}
+                className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap tabular-nums ${
+                  statusFilter === s.key
+                    ? 'bg-surface text-ink shadow-xs'
+                    : 'text-ink-secondary hover:text-ink'
+                }`}
+              >
+                {s.label}
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={() =>
+              onOpenCurrency(selectedCategory.startsWith('fr') ? 'EUR' : 'GBP')
+            }
+            className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-rule bg-surface px-3 py-1.5 text-xs font-medium text-ink-secondary transition-colors hover:border-brass hover:text-brass whitespace-nowrap no-print"
+          >
+            <Coins className="h-3.5 w-3.5 text-brass" />
+            匯率換算
+          </button>
         </div>
       </div>
 
