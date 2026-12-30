@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BookOpen,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -12,10 +13,13 @@ import {
   RotateCcw,
   TrainFront,
   Utensils,
+  UtensilsCrossed,
 } from 'lucide-react';
 import { itineraryData, pocketData, type PocketCategory } from '../data/itineraryData';
+import { findSpotGuide, type SpotGuide } from '../data/spotGuides';
 import { estimateStopLeg, type DistanceEstimate } from '../utils/distance';
 import { LeafletMap, type MapPin as LeafletPin } from './LeafletMap';
+import { SpotGuideDrawer } from './SpotGuideDrawer';
 
 interface DailyTabProps {
   currentDay: number;
@@ -60,6 +64,7 @@ export function DailyTab({
   const [notesOpen, setNotesOpen] = useState(false);
   const [nearbyOpen, setNearbyOpen] = useState(false);
   const [mapResetSignal, setMapResetSignal] = useState(0);
+  const [activeGuide, setActiveGuide] = useState<SpotGuide | null>(null);
 
   const railRef = useRef<HTMLDivElement | null>(null);
   const eventRefs = useRef<Record<number, HTMLDivElement | null>>({});
@@ -137,6 +142,7 @@ export function DailyTab({
     setActiveEventIdx(null);
     setNotesOpen(false);
     setNearbyOpen(false);
+    setActiveGuide(null);
     setMapResetSignal((s) => s + 1);
 
     const activeBtn = railRef.current?.querySelector(
@@ -301,6 +307,7 @@ export function DailyTab({
               const hasCoords = typeof ev.lat === 'number' && typeof ev.lng === 'number';
               const isExpanded = activeEventIdx === idx;
               const leg = legBeforeEvent.get(idx);
+              const spotGuide = findSpotGuide(ev.title);
 
               return (
                 <div
@@ -414,6 +421,21 @@ export function DailyTab({
                         )}
 
                         <div className="mt-3 flex flex-wrap items-center gap-2 no-print">
+                          {spotGuide && (
+                            <button
+                              type="button"
+                              onClick={() => setActiveGuide(spotGuide)}
+                              className="inline-flex items-center gap-1 rounded-md border border-brass/50 bg-brass-soft px-2.5 py-1.5 font-semibold text-brass transition-colors hover:bg-brass hover:text-white"
+                            >
+                              {spotGuide.kind === 'food' ? (
+                                <UtensilsCrossed className="h-3.5 w-3.5" />
+                              ) : (
+                                <BookOpen className="h-3.5 w-3.5" />
+                              )}
+                              {spotGuide.kind === 'food' ? '必點小抄' : '歷史小抄'}
+                            </button>
+                          )}
+
                           <button
                             type="button"
                             onClick={() => onToggleVisited(stopKey)}
@@ -614,6 +636,14 @@ export function DailyTab({
           <ChevronRight className="h-4 w-4" />
         </button>
       </div>
+
+      {/* Responsive Bottom Sheet / Right Slide-Over Spot Guide Drawer */}
+      <SpotGuideDrawer
+        guide={activeGuide}
+        dayLabel={`Day ${day.day} · ${day.date}`}
+        onClose={() => setActiveGuide(null)}
+        onNotify={onNotify}
+      />
     </div>
   );
 }
