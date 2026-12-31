@@ -1,10 +1,11 @@
 import { useEffect } from 'react';
-import { BookOpen, Copy, UtensilsCrossed, X } from 'lucide-react';
+import { BookOpen, Copy, ExternalLink, UtensilsCrossed, X } from 'lucide-react';
 import type { SpotGuide } from '../data/spotGuides';
 
 interface SpotGuideDrawerProps {
   guide: SpotGuide | null;
   dayLabel: string;
+  mapsUrl?: string;
   onClose: () => void;
   onNotify: (msg: string) => void;
 }
@@ -12,6 +13,7 @@ interface SpotGuideDrawerProps {
 export function SpotGuideDrawer({
   guide,
   dayLabel,
+  mapsUrl,
   onClose,
   onNotify,
 }: SpotGuideDrawerProps) {
@@ -146,11 +148,22 @@ export function SpotGuideDrawer({
         </div>
 
         {/* Footer Actions */}
-        <div className="flex items-center gap-2.5 border-t border-rule px-5 py-3.5 pb-safe">
+        <div className="flex flex-wrap items-center gap-2 border-t border-rule px-5 py-3.5 pb-safe">
+          {isFood && mapsUrl && (
+            <a
+              href={mapsUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border border-rule bg-surface px-3.5 py-2 text-xs font-semibold text-ink transition-colors hover:border-brass hover:text-brass whitespace-nowrap"
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+              評論／菜單
+            </a>
+          )}
           <button
             type="button"
             onClick={handleCopySummary}
-            className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-lg border border-rule bg-surface px-4 py-2 text-xs font-semibold text-ink transition-colors hover:border-brass hover:text-brass"
+            className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-lg border border-rule bg-surface px-4 py-2 text-xs font-semibold text-ink transition-colors hover:border-brass hover:text-brass whitespace-nowrap"
           >
             <Copy className="h-3.5 w-3.5" />
             {isFood ? '複製必點清單' : '複製重點'}
@@ -158,7 +171,7 @@ export function SpotGuideDrawer({
           <button
             type="button"
             onClick={onClose}
-            className="inline-flex min-h-[40px] items-center justify-center rounded-lg bg-ink px-5 py-2 text-xs font-semibold text-white transition-colors hover:bg-brass"
+            className="inline-flex min-h-[40px] items-center justify-center rounded-lg bg-ink px-5 py-2 text-xs font-semibold text-white transition-colors hover:bg-brass whitespace-nowrap"
           >
             關閉
           </button>

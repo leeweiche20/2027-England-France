@@ -64,6 +64,10 @@ function buildSingleStopUrl(lat: number, lng: number): string {
   return `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`;
 }
 
+function buildGoogleMapsPlaceUrl(query: string): string {
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
+}
+
 export function DailyTab({
   currentDay,
   todayTripDay,
@@ -663,6 +667,20 @@ export function DailyTab({
                             </>
                           )}
 
+                          {(ev.type === 'meal' || ev.type === 'coffee') && (
+                            <a
+                              href={buildGoogleMapsPlaceUrl(
+                                `${ev.title} ${day.city === 'fr' ? 'Paris' : 'London'}`
+                              )}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 rounded-md border border-rule bg-surface px-2.5 py-1.5 font-medium text-ink-secondary transition-colors hover:border-brass hover:text-brass"
+                            >
+                              <ExternalLink className="h-3.5 w-3.5" />
+                              評論／菜單
+                            </a>
+                          )}
+
                           <button
                             type="button"
                             onClick={() => handleCopy(ev.title)}
@@ -835,6 +853,13 @@ export function DailyTab({
       <SpotGuideDrawer
         guide={activeGuide}
         dayLabel={`Day ${day.day} · ${day.date}`}
+        mapsUrl={
+          activeGuide?.kind === 'food'
+            ? buildGoogleMapsPlaceUrl(
+                `${activeGuide.title} ${day.city === 'fr' ? 'Paris' : 'London'}`
+              )
+            : undefined
+        }
         onClose={() => setActiveGuide(null)}
         onNotify={onNotify}
       />

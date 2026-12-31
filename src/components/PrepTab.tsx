@@ -421,7 +421,7 @@ export function PrepTab({
       {section === 'memos' && (
         <div className="space-y-4 animate-panel">
           <p className="text-xs text-ink-muted">
-            填寫後的飯店名稱與訂位代號僅保存在此瀏覽器；填入代號後會出現「複製代號」按鈕。
+            登入 Google 後會自動同步到你的雲端帳戶；未登入時則保存在此瀏覽器。填入代號後會出現「複製代號」按鈕。
           </p>
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
             {memos.map((m) => (

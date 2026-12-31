@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ArrowUpRight, Bookmark, Coins } from 'lucide-react';
+import { ArrowUpRight, Bookmark, Coins, ExternalLink } from 'lucide-react';
 import { pocketData, type PocketCategory } from '../data/itineraryData';
 import type { ForeignCurrency } from '../services/currency';
 
@@ -188,15 +188,28 @@ export function PocketTab({
                   </p>
                 </div>
 
-                <div className="mt-3 flex items-center justify-between border-t border-rule/60 pt-2.5">
+                <div className="mt-3 flex items-center justify-between gap-2 border-t border-rule/60 pt-2.5">
                   <button
                     type="button"
                     onClick={() => onOpenDay(item.fitDay)}
-                    className="inline-flex w-full items-center justify-between gap-2 text-left text-xs font-medium text-london transition-colors hover:text-brass"
+                    className="inline-flex min-w-0 flex-1 items-center gap-1.5 text-left text-xs font-medium text-london transition-colors hover:text-brass"
                   >
                     <span className="truncate">{item.fitText}</span>
                     <ArrowUpRight className="h-3.5 w-3.5 shrink-0" />
                   </button>
+                  {item.cat !== 'attr' && (
+                    <a
+                      href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+                        item.query || `${item.name} ${item.cat.startsWith('fr') ? 'Paris' : 'London'}`
+                      )}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex shrink-0 items-center gap-1 rounded-md border border-rule bg-surface px-2 py-1 text-[11px] font-medium text-ink-secondary transition-colors hover:border-brass hover:text-brass no-print whitespace-nowrap"
+                    >
+                      <ExternalLink className="h-3 w-3" />
+                      評論／菜單
+                    </a>
+                  )}
                 </div>
               </article>
             );

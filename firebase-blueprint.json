@@ -114,7 +114,7 @@
         "category": {
           "type": "string",
           "description": "Expense category.",
-          "enum": ["food", "transit", "ticket", "shopping", "lodging", "other"]
+          "enum": ["food", "transit", "ticket", "shopping", "lodging", "other", "settlement"]
         },
         "currency": {
           "type": "string",
@@ -237,7 +237,7 @@
         },
         "category": {
           "type": "string",
-          "enum": ["food", "transit", "ticket", "shopping", "lodging", "other"]
+          "enum": ["food", "transit", "ticket", "shopping", "lodging", "other", "settlement"]
         },
         "currency": {
           "type": "string",

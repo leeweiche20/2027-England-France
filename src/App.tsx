@@ -883,14 +883,22 @@ export default function App() {
     [handleCloudError]
   );
 
-  const totalExpenseTwd = useMemo(
-    () => expenses.reduce((sum, e) => sum + e.amountTwd, 0),
+  const spendingExpenses = useMemo(
+    () => expenses.filter((e) => e.category !== 'settlement'),
     [expenses]
   );
 
+  const totalExpenseTwd = useMemo(
+    () => spendingExpenses.reduce((sum, e) => sum + e.amountTwd, 0),
+    [spendingExpenses]
+  );
+
   const currentDayExpenseTwd = useMemo(
-    () => expenses.filter((e) => e.day === currentDay).reduce((sum, e) => sum + e.amountTwd, 0),
-    [expenses, currentDay]
+    () =>
+      spendingExpenses
+        .filter((e) => e.day === currentDay)
+        .reduce((sum, e) => sum + e.amountTwd, 0),
+    [spendingExpenses, currentDay]
   );
 
   return (
@@ -990,7 +998,7 @@ export default function App() {
             todayTripDay={todayTripDay}
             weather={weatherData}
             totalExpenseTwd={totalExpenseTwd}
-            expenseCount={expenses.length}
+            expenseCount={spendingExpenses.length}
             budgetTwd={budgetTwd}
             onOpenDay={(d) => handleOpenDay(d)}
             onOpenPrep={() => switchTab('prep')}
@@ -1149,7 +1157,7 @@ export default function App() {
         merging={merging}
         isSharedMember={isSharedMember}
         extraMemberEmails={extraMemberEmails}
-        expenseCount={expenses.length}
+        expenseCount={spendingExpenses.length}
         lastError={syncError}
         onSignIn={() => void handleSignIn()}
         onSignOut={() => void handleSignOut()}

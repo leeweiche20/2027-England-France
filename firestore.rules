@@ -107,7 +107,7 @@ service cloud.firestore {
         && data.day >= 1
         && data.day <= 15
         && isBoundedString(data.title, 1, 120)
-        && data.category in ['food', 'transit', 'ticket', 'shopping', 'lodging', 'other']
+        && data.category in ['food', 'transit', 'ticket', 'shopping', 'lodging', 'other', 'settlement']
         && data.currency in ['GBP', 'EUR', 'TWD']
         && (data.amount is int || data.amount is float)
         && data.amount > 0
@@ -148,7 +148,7 @@ service cloud.firestore {
         && data.day >= 1
         && data.day <= 15
         && isBoundedString(data.title, 1, 120)
-        && data.category in ['food', 'transit', 'ticket', 'shopping', 'lodging', 'other']
+        && data.category in ['food', 'transit', 'ticket', 'shopping', 'lodging', 'other', 'settlement']
         && data.currency in ['GBP', 'EUR', 'TWD']
         && (data.amount is int || data.amount is float)
         && data.amount > 0

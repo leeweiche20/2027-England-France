@@ -1,5 +1,12 @@
 export type ExpenseCurrency = 'GBP' | 'EUR' | 'TWD';
-export type ExpenseCategory = 'food' | 'transit' | 'ticket' | 'shopping' | 'lodging' | 'other';
+export type ExpenseCategory =
+  | 'food'
+  | 'transit'
+  | 'ticket'
+  | 'shopping'
+  | 'lodging'
+  | 'other'
+  | 'settlement';
 export type PaymentMethod = 'card' | 'cash' | 'applepay';
 export type MemberId = 'me' | 'sharon' | 'hailyn' | 'arthur';
 
@@ -159,7 +166,7 @@ export function calculateMemberSettlement(expenses: TripExpenseItem[]): {
 }
 
 export const EXPENSE_CATEGORIES: {
-  key: ExpenseCategory;
+  key: Exclude<ExpenseCategory, 'settlement'>;
   label: string;
   dotClass: string;
   barClass: string;
@@ -171,6 +178,18 @@ export const EXPENSE_CATEGORIES: {
   { key: 'lodging', label: '住宿稅費', dotClass: 'bg-[#4b5563]', barClass: 'bg-[#4b5563]' },
   { key: 'other', label: '其他雜支', dotClass: 'bg-[#8b8579]', barClass: 'bg-[#8b8579]' },
 ];
+
+export const SETTLEMENT_CATEGORY_META = {
+  key: 'settlement' as const,
+  label: '結清還款',
+  dotClass: 'bg-forest',
+  barClass: 'bg-forest',
+};
+
+export function getExpenseCategoryMeta(key: ExpenseCategory) {
+  if (key === 'settlement') return SETTLEMENT_CATEGORY_META;
+  return EXPENSE_CATEGORIES.find((c) => c.key === key) ?? EXPENSE_CATEGORIES[5];
+}
 
 export const PAYMENT_METHODS: { key: PaymentMethod; label: string }[] = [
   { key: 'card', label: '信用卡' },

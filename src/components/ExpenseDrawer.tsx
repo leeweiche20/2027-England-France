@@ -18,6 +18,7 @@ import {
   CURRENCY_META,
   EXPENSE_CATEGORIES,
   formatCurrencyAmount,
+  getExpenseCategoryMeta,
   getMemberName,
   isMemberId,
   PAYMENT_METHODS,
@@ -28,6 +29,7 @@ import {
   type ExpenseCurrency,
   type MemberId,
   type PaymentMethod,
+  type SettlementTransfer,
   type TripExpenseItem,
 } from '../types/expense';
 
@@ -87,6 +89,7 @@ export function ExpenseDrawer({
   const [formOpen, setFormOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [settlingKey, setSettlingKey] = useState<string | null>(null);
 
   // Form fields
   const [day, setDay] = useState<number>(currentDay);
@@ -147,9 +150,12 @@ export function ExpenseDrawer({
     let totalGbp = 0;
     let totalEur = 0;
     let totalRawTwd = 0;
+    let spendingCount = 0;
     const byCat = new Map<ExpenseCategory, number>();
 
     for (const e of expenses) {
+      if (e.category === 'settlement') continue;
+      spendingCount += 1;
       totalTwd += e.amountTwd;
       if (e.currency === 'GBP') totalGbp += e.amount;
       else if (e.currency === 'EUR') totalEur += e.amount;
@@ -157,7 +163,7 @@ export function ExpenseDrawer({
       byCat.set(e.category, (byCat.get(e.category) ?? 0) + e.amountTwd);
     }
 
-    return { totalTwd, totalGbp, totalEur, totalRawTwd, byCat };
+    return { totalTwd, totalGbp, totalEur, totalRawTwd, spendingCount, byCat };
   }, [expenses]);
 
   const settlement = useMemo(() => calculateMemberSettlement(expenses), [expenses]);
@@ -177,7 +183,10 @@ export function ExpenseDrawer({
   }, [expenses, filter, memberFilter, currentDay]);
 
   const filteredTwd = useMemo(
-    () => filteredExpenses.reduce((sum, e) => sum + e.amountTwd, 0),
+    () =>
+      filteredExpenses
+        .filter((e) => e.category !== 'settlement')
+        .reduce((sum, e) => sum + e.amountTwd, 0),
     [filteredExpenses]
   );
 
@@ -236,6 +245,33 @@ export function ExpenseDrawer({
     setNote(item.note);
     setFormError(null);
     setFormOpen(true);
+  };
+
+  const handleMarkSettled = async (tr: SettlementTransfer) => {
+    const key = `${tr.from}-${tr.to}-${tr.amountTwd}`;
+    setSettlingKey(key);
+    try {
+      const nowMs = Date.now();
+      const item: TripExpenseItem = {
+        id: `settle-${nowMs}-${Math.random().toString(36).slice(2, 6)}`,
+        day: currentDay,
+        title: `結清還款：${getMemberName(tr.from)} → ${getMemberName(tr.to)}`,
+        category: 'settlement',
+        currency: 'TWD',
+        amount: tr.amountTwd,
+        rateToTwd: 1,
+        amountTwd: tr.amountTwd,
+        paymentMethod: 'cash',
+        paidBy: tr.from,
+        splitBetween: [tr.to],
+        note: '一鍵結清紀錄（刪除即可還原）',
+        createdAtMs: nowMs,
+        updatedAtMs: nowMs,
+      };
+      await onSaveExpense(item, false);
+    } finally {
+      setSettlingKey(null);
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -372,7 +408,7 @@ export function ExpenseDrawer({
             <div className="flex items-baseline justify-between gap-2">
               <span className="text-xs font-medium text-ink-muted">累計總花費（折合台幣）</span>
               <span className="font-data text-xs text-ink-muted tabular-nums">
-                {expenses.length} 筆
+                {totals.spendingCount} 筆
               </span>
             </div>
             <div className="mt-1 font-data text-3xl font-bold tracking-tight text-ink tabular-nums">
@@ -527,24 +563,39 @@ export function ExpenseDrawer({
                   </div>
 
                   {settlement.transfers.length > 0 ? (
-                    <div className="rounded-lg bg-brass-soft/45 px-3 py-2">
+                    <div className="rounded-lg bg-brass-soft/45 px-3 py-2.5">
                       <div className="text-[11px] font-semibold text-brass">建議轉帳（台幣）</div>
-                      <ul className="mt-1 space-y-1">
-                        {settlement.transfers.map((tr, i) => (
-                          <li
-                            key={`${tr.from}-${tr.to}-${i}`}
-                            className="flex items-center justify-between text-xs text-ink"
-                          >
-                            <span className="inline-flex items-center gap-1">
-                              <span className="font-medium">{getMemberName(tr.from)}</span>
-                              <ArrowRight className="h-3 w-3 text-ink-muted" />
-                              <span className="font-medium">{getMemberName(tr.to)}</span>
-                            </span>
-                            <span className="font-data font-semibold tabular-nums">
-                              NT$ {tr.amountTwd.toLocaleString('en-US')}
-                            </span>
-                          </li>
-                        ))}
+                      <ul className="mt-1.5 space-y-1.5">
+                        {settlement.transfers.map((tr, i) => {
+                          const tKey = `${tr.from}-${tr.to}-${tr.amountTwd}`;
+                          const isSettling = settlingKey === tKey;
+                          return (
+                            <li
+                              key={`${tKey}-${i}`}
+                              className="flex items-center justify-between gap-2 text-xs text-ink"
+                            >
+                              <span className="inline-flex min-w-0 items-center gap-1">
+                                <span className="font-medium">{getMemberName(tr.from)}</span>
+                                <ArrowRight className="h-3 w-3 shrink-0 text-ink-muted" />
+                                <span className="font-medium">{getMemberName(tr.to)}</span>
+                              </span>
+                              <span className="flex shrink-0 items-center gap-2">
+                                <span className="font-data font-semibold tabular-nums">
+                                  NT$ {tr.amountTwd.toLocaleString('en-US')}
+                                </span>
+                                <button
+                                  type="button"
+                                  disabled={isSettling}
+                                  onClick={() => void handleMarkSettled(tr)}
+                                  className="inline-flex items-center gap-0.5 rounded-md border border-forest/35 bg-surface px-2 py-0.5 text-[11px] font-semibold text-forest transition-colors hover:bg-forest hover:text-white disabled:opacity-50"
+                                >
+                                  <Check className="h-3 w-3" />
+                                  {isSettling ? '處理中' : '標記已付'}
+                                </button>
+                              </span>
+                            </li>
+                          );
+                        })}
                       </ul>
                     </div>
                   ) : (
@@ -888,27 +939,39 @@ export function ExpenseDrawer({
             ) : (
               <div className="divide-y divide-rule rounded-xl border border-rule bg-surface">
                 {filteredExpenses.map((item) => {
-                  const catMeta = EXPENSE_CATEGORIES.find((c) => c.key === item.category);
+                  const isSettlement = item.category === 'settlement';
+                  const catMeta = getExpenseCategoryMeta(item.category);
                   const pmLabel =
                     PAYMENT_METHODS.find((p) => p.key === item.paymentMethod)?.label ?? '';
                   const payerName = getMemberName(isMemberId(item.paidBy) ? item.paidBy : 'me');
                   const splitText = formatSplitLabel(item.splitBetween);
                   return (
-                    <div key={item.id} className="flex items-start justify-between gap-3 px-3.5 py-3">
+                    <div
+                      key={item.id}
+                      className={`flex items-start justify-between gap-3 px-3.5 py-3 ${
+                        isSettlement ? 'bg-forest-soft/35' : ''
+                      }`}
+                    >
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5">
                           <span
-                            className={`h-2 w-2 shrink-0 rounded-full ${catMeta?.dotClass ?? 'bg-ink-muted'}`}
+                            className={`h-2 w-2 shrink-0 rounded-full ${catMeta.dotClass}`}
                           />
                           <span className="truncate text-sm font-medium text-ink">{item.title}</span>
                         </div>
                         <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-ink-muted tabular-nums">
                           <span className="font-data font-medium text-brass">D{item.day}</span>
-                          <span className="font-medium text-ink-secondary">{payerName} 先付</span>
-                          <span>{splitText}</span>
-                          <span>{pmLabel}</span>
-                          {item.currency !== 'TWD' && (
-                            <span className="font-data">@{item.rateToTwd.toFixed(2)}</span>
+                          {isSettlement ? (
+                            <span className="font-medium text-forest">還款結清</span>
+                          ) : (
+                            <>
+                              <span className="font-medium text-ink-secondary">{payerName} 先付</span>
+                              <span>{splitText}</span>
+                              <span>{pmLabel}</span>
+                              {item.currency !== 'TWD' && (
+                                <span className="font-data">@{item.rateToTwd.toFixed(2)}</span>
+                              )}
+                            </>
                           )}
                         </div>
                         {item.note && (
@@ -918,7 +981,11 @@ export function ExpenseDrawer({
 
                       <div className="flex shrink-0 flex-col items-end gap-1.5">
                         <div className="text-right tabular-nums">
-                          <div className="font-data text-sm font-semibold text-ink">
+                          <div
+                            className={`font-data text-sm font-semibold ${
+                              isSettlement ? 'text-forest' : 'text-ink'
+                            }`}
+                          >
                             {formatCurrencyAmount(item.amount, item.currency)}
                           </div>
                           {item.currency !== 'TWD' && (
@@ -928,18 +995,21 @@ export function ExpenseDrawer({
                           )}
                         </div>
                         <div className="flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => startEditExpense(item)}
-                            aria-label={`編輯 ${item.title}`}
-                            className="rounded p-1 text-ink-muted transition-colors hover:bg-surface-muted hover:text-ink"
-                          >
-                            <Pencil className="h-3.5 w-3.5" />
-                          </button>
+                          {!isSettlement && (
+                            <button
+                              type="button"
+                              onClick={() => startEditExpense(item)}
+                              aria-label={`編輯 ${item.title}`}
+                              className="rounded p-1 text-ink-muted transition-colors hover:bg-surface-muted hover:text-ink"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => void onDeleteExpense(item.id)}
-                            aria-label={`刪除 ${item.title}`}
+                            aria-label={isSettlement ? `還原 ${item.title}` : `刪除 ${item.title}`}
+                            title={isSettlement ? '刪除此筆結清紀錄以還原' : '刪除'}
                             className="rounded p-1 text-ink-muted transition-colors hover:bg-paris-soft hover:text-paris"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
